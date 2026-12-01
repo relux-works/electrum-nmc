@@ -18,7 +18,7 @@ permissions:
 jobs:
   build-sign-notarize-macos:
     name: Build, Sign & Notarize macOS (arm64)
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository with submodules
