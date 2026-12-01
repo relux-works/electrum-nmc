@@ -1,0 +1,346 @@
+name: Release macOS (Signed & Notarized)
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'nc*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag name for artifact naming (does not create a GitHub Release unless triggered by tag push)'
+        required: false
+        default: '4.1.0-manual'
+
+permissions:
+  contents: write
+
+jobs:
+  build-sign-notarize-macos:
+    name: Build, Sign & Notarize macOS (arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Determine release version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            RELEASE_TAG="${{ inputs.release_tag }}"
+          else
+            RELEASE_TAG="4.1.0-${GITHUB_SHA::7}"
+          fi
+          # CFBundleVersion must be strictly dotted numeric (e.g., 4.1.0)
+          BUNDLE_VER="$(echo "$RELEASE_TAG" | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')"
+          if ! [[ "$BUNDLE_VER" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            BUNDLE_VER="4.1.0"
+          fi
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "bundle_version=${BUNDLE_VER}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${RELEASE_TAG}, Bundle version: ${BUNDLE_VER}"
+
+      - name: Install native build dependencies via Homebrew
+        run: |
+          brew update
+          brew install python@3.10 autoconf automake libtool gettext libusb
+
+      - name: Build native arm64 libsecp256k1 (without Homebrew GMP)
+        run: |
+          AUTOCONF_FLAGS="--with-bignum=no" ./contrib/make_libsecp256k1.sh
+          cp -fpv electrum_nmc/electrum/libsecp256k1.0.dylib contrib/osx/libsecp256k1.0.dylib
+          otool -L contrib/osx/libsecp256k1.0.dylib
+
+      - name: Compile locales and stage libusb
+        run: |
+          MSGFMT="$(brew --prefix gettext)/bin/msgfmt"
+          pushd contrib/deterministic-build/electrum-locale
+          for i in ./locale/*; do
+            dir="${GITHUB_WORKSPACE}/electrum_nmc/electrum/${i}/LC_MESSAGES"
+            mkdir -p "$dir"
+            "$MSGFMT" --output-file="$dir/electrum.mo" "$i/electrum.po" || true
+          done
+          popd
+          cp -fpv "$(brew --prefix libusb)/lib/libusb-1.0.dylib" contrib/osx/libusb-1.0.dylib
+          otool -L contrib/osx/libusb-1.0.dylib
+
+      - name: Build CalinsQRReader helper app (arm64)
+        run: |
+          python3 - <<'PY'
+          p = "contrib/osx/CalinsQRReader/CalinsQRReader/AppDelegate.m"
+          s = open(p, "r", encoding="utf-8").read()
+          if "#import <CoreImage/CoreImage.h>" not in s:
+              s = s.replace(
+                  "#import <AVFoundation/AVFoundation.h>",
+                  "#import <AVFoundation/AVFoundation.h>\n#import <CoreImage/CoreImage.h>",
+                  1,
+              )
+              open(p, "w", encoding="utf-8").write(s)
+          PY
+          pushd contrib/osx/CalinsQRReader
+          rm -rf build
+          xcodebuild -configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=12.0 CODE_SIGNING_ALLOWED=NO
+          file build/Release/CalinsQRReader.app/Contents/MacOS/CalinsQRReader
+          popd
+
+      - name: Set up Python 3.10 venv and install dependencies
+        run: |
+          "$(brew --prefix python@3.10)/bin/python3.10" -m venv .venv310
+          source .venv310/bin/activate
+          python3 -m pip install --upgrade pip wheel "setuptools<81"
+          python3 -m pip install \
+            PyQt5 \
+            cryptography \
+            "aiorpcx>=0.18.7,<0.19" \
+            "aiohttp>=3.8,<4.0" \
+            aiohttp_socks \
+            certifi \
+            bitstring \
+            attrs \
+            "dnspython>=2.0,<2.1" \
+            qrcode \
+            "protobuf<4" \
+            "qdarkstyle<2.9" \
+            cbor2 \
+            pyinstaller
+          python3 -m pip install --no-deps -e .
+
+      - name: Compile Namecoin Qt UI forms and generate tld_list.json
+        run: |
+          source .venv310/bin/activate
+          for FORMXMLPATH in electrum_nmc/electrum/gui/qt/forms/*.ui; do
+            FORMPYPATH="${FORMXMLPATH%.ui}.py"
+            pyuic5 "$FORMXMLPATH" --execute --output="$FORMPYPATH"
+            python3 - "$FORMPYPATH" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, "r", encoding="utf-8").read()
+          s = s.replace("from qpaytoedit import", "from .qpaytoedit import").replace("import qpaytoedit", "from . import qpaytoedit")
+          s = s.replace("from qvalidatedlineedit import", "from .qvalidatedlineedit import").replace("import qvalidatedlineedit", "from . import qvalidatedlineedit")
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          done
+
+          python3 - <<'PY'
+          import hashlib, json, urllib.request
+          url = "https://web.archive.org/web/20240204171626if_/https://data.iana.org/TLD/tlds-alpha-by-domain.txt"
+          expected = "8a83daf8057ed871273d7177a427ffc03d9f310ccd3af9f50c21f1b0bbdffa84"
+          try:
+              raw = urllib.request.urlopen(url, timeout=20).read()
+              if hashlib.sha256(raw).hexdigest() != expected:
+                  raise RuntimeError("Unexpected archive TLD hash")
+          except Exception as e:
+              print("Archive fetch fallback to IANA live:", e)
+              raw = urllib.request.urlopen("https://data.iana.org/TLD/tlds-alpha-by-domain.txt", timeout=20).read()
+          lines = [l.strip() for l in raw.decode("utf-8").splitlines()[1:] if l.strip()]
+          with open("electrum_nmc/electrum/tld_list.json", "w", encoding="utf-8") as f:
+              json.dump(lines, f)
+          print(f"Generated tld_list.json ({len(lines)} TLDs)")
+          PY
+
+      - name: Build Electrum-NMC.app with PyInstaller
+        env:
+          ELECTRUM_NMC_BUNDLE_VERSION: ${{ steps.ver.outputs.bundle_version }}
+        run: |
+          source .venv310/bin/activate
+          rm -rf build dist
+          pyinstaller --noconfirm --clean contrib/osx/osx_modern.spec
+          mkdir -p dist/Electrum-NMC.app/Contents/Helpers
+          cp -R contrib/osx/CalinsQRReader/build/Release/CalinsQRReader.app dist/Electrum-NMC.app/Contents/Helpers/
+
+      - name: Audit bundled Mach-O dependencies
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys
+          app = "dist/Electrum-NMC.app"
+          bad = []
+          count = 0
+          for root, _, files in os.walk(app):
+              for f in files:
+                  p = os.path.join(root, f)
+                  if os.path.islink(p):
+                      continue
+                  if "Mach-O" in subprocess.check_output(["file", "-b", p]).decode():
+                      count += 1
+                      for line in subprocess.check_output(["otool", "-L", p]).decode().splitlines()[1:]:
+                          dep = line.strip().split(" (")[0]
+                          if not (dep.startswith("/System/") or dep.startswith("/usr/lib/") or dep.startswith("@")):
+                              bad.append((p, dep))
+          print(f"Scanned {count} Mach-O binaries; external non-system deps: {len(bad)}")
+          if bad:
+              for p, dep in bad:
+                  print("  BAD:", p, "->", dep)
+              sys.exit(1)
+          PY
+
+      - name: Import Relux Works Developer ID certificate into temporary keychain
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_SIGN_P12" ] || [ -z "$MACOS_SIGN_P12_PASSWORD" ]; then
+            echo "ERROR: MACOS_SIGN_P12 or MACOS_SIGN_P12_PASSWORD secret is not available." >&2
+            exit 1
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          printf '%s' "$MACOS_SIGN_P12" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_SIGN_P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          CERT_ID="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          if [ -z "$CERT_ID" ]; then
+            echo "ERROR: No Developer ID Application identity imported." >&2
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+            exit 1
+          fi
+          echo "CODESIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "CODESIGN_CERT=$CERT_ID" >> "$GITHUB_ENV"
+          echo "Imported identity: $CERT_ID"
+
+      - name: Code-sign Electrum-NMC.app (Hardened Runtime + Timestamp)
+        run: |
+          chmod +x contrib/osx/sign_and_package.sh
+          ./contrib/osx/sign_and_package.sh sign-app dist/Electrum-NMC.app
+
+      - name: Smoke-test signed Electrum-NMC.app under Hardened Runtime
+        run: |
+          dist/Electrum-NMC.app/Contents/MacOS/run_electrum_nmc --offline version
+          rm -rf /tmp/test_nmc_ci
+          QT_QPA_PLATFORM=offscreen dist/Electrum-NMC.app/Contents/MacOS/run_electrum_nmc -D /tmp/test_nmc_ci --offline -v &
+          PID=$!
+          sleep 4
+          kill -0 "$PID"
+          kill "$PID" || true
+          wait "$PID" || true
+          rm -rf /tmp/test_nmc_ci
+
+      - name: Notarize & staple Electrum-NMC.app, build signed DMG, notarize & staple DMG
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+        run: |
+          if [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "ERROR: App Store Connect notarization secrets are not available." >&2
+            exit 1
+          fi
+
+          P8_PATH="$RUNNER_TEMP/AuthKey.p8"
+          if printf '%s' "$ASC_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$ASC_KEY_P8" > "$P8_PATH"
+          else
+            printf '%s' "$ASC_KEY_P8" | tr -d '\n\r ' | base64 --decode > "$P8_PATH"
+          fi
+          chmod 600 "$P8_PATH"
+
+          notarize_file() {
+            local target="$1"
+            echo "==> Submitting $target to Apple Notary Service..."
+            local rc=0
+            xcrun notarytool submit "$target" \
+              --key "$P8_PATH" \
+              --key-id "$ASC_KEY_ID" \
+              --issuer "$ASC_ISSUER_ID" \
+              --wait \
+              --output-format json > "$RUNNER_TEMP/notary.json" || rc=$?
+            cat "$RUNNER_TEMP/notary.json"
+            local status sub_id
+            status="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("status",""))' "$RUNNER_TEMP/notary.json" 2>/dev/null || true)"
+            sub_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("id",""))' "$RUNNER_TEMP/notary.json" 2>/dev/null || true)"
+            if [ "$rc" -ne 0 ] || [ "$status" != "Accepted" ]; then
+              echo "ERROR: Notarization failed (rc=$rc, status=$status, id=$sub_id). Fetching log..." >&2
+              if [ -n "$sub_id" ]; then
+                xcrun notarytool log "$sub_id" --key "$P8_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+              fi
+              exit 1
+            fi
+          }
+
+          # 1. Notarize & staple .app bundle first so the .app inside the DMG has its own stapled ticket
+          APP_SUBMIT_ZIP="$RUNNER_TEMP/Electrum-NMC-submit.zip"
+          ditto -c -k --keepParent dist/Electrum-NMC.app "$APP_SUBMIT_ZIP"
+          notarize_file "$APP_SUBMIT_ZIP"
+          xcrun stapler staple dist/Electrum-NMC.app
+          xcrun stapler validate dist/Electrum-NMC.app
+          spctl -a -t exec -vv dist/Electrum-NMC.app
+
+          # 2. Create final zip of the stapled .app
+          FINAL_ZIP="dist/Electrum-NMC-${RELEASE_TAG}-macos-arm64.app.zip"
+          ditto -c -k --keepParent dist/Electrum-NMC.app "$FINAL_ZIP"
+
+          # 3. Package stapled .app into DMG, sign DMG, notarize & staple DMG
+          FINAL_DMG="dist/Electrum-NMC-${RELEASE_TAG}-macos-arm64.dmg"
+          ./contrib/osx/sign_and_package.sh make-dmg dist/Electrum-NMC.app "$FINAL_DMG"
+          notarize_file "$FINAL_DMG"
+          xcrun stapler staple "$FINAL_DMG"
+          xcrun stapler validate "$FINAL_DMG"
+          spctl -a -t open --context context:primary-signature -vv "$FINAL_DMG"
+
+          # 4. Generate SHA256SUMS.txt
+          pushd dist
+          shasum -a 256 "$(basename "$FINAL_DMG")" "$(basename "$FINAL_ZIP")" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          popd
+
+      - name: Clean up temporary signing & notarization credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/Electrum-NMC-submit.zip"
+          if [ -n "${CODESIGN_KEYCHAIN:-}" ] && [ -f "$CODESIGN_KEYCHAIN" ]; then
+            security delete-keychain "$CODESIGN_KEYCHAIN" || true
+          fi
+
+      - name: Upload macOS build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: electrum-nmc-${{ steps.ver.outputs.release_tag }}-macos-arm64
+          path: |
+            dist/Electrum-NMC-*-macos-arm64.dmg
+            dist/Electrum-NMC-*-macos-arm64.app.zip
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+        run: |
+          DMG_FILE="dist/Electrum-NMC-${RELEASE_TAG}-macos-arm64.dmg"
+          ZIP_FILE="dist/Electrum-NMC-${RELEASE_TAG}-macos-arm64.app.zip"
+          python3 - "$RELEASE_TAG" "$(basename "$DMG_FILE")" <<'PY'
+          import sys
+          tag, dmg = sys.argv[1], sys.argv[2]
+          sums = open("dist/SHA256SUMS.txt", encoding="utf-8").read().strip()
+          notes = (
+              f"Signed and notarized macOS (Apple Silicon arm64) build of Electrum-NMC `{tag}` "
+              "(signed by Relux Works, LLC).\n\n"
+              "### Verification\n"
+              "```bash\n"
+              f"spctl -a -t open --context context:primary-signature -vv {dmg}\n"
+              f"xcrun stapler validate {dmg}\n"
+              "```\n\n"
+              "### SHA-256\n"
+              "```\n"
+              f"{sums}\n"
+              "```\n"
+          )
+          open("dist/RELEASE_NOTES.md", "w", encoding="utf-8").write(notes)
+          PY
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$DMG_FILE" "$ZIP_FILE" dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$RELEASE_TAG" "$DMG_FILE" "$ZIP_FILE" dist/SHA256SUMS.txt \
+              --title "Electrum-NMC ${RELEASE_TAG} (macOS arm64)" \
+              --notes-file dist/RELEASE_NOTES.md
+          fi

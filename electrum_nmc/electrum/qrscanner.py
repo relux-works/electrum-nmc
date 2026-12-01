@@ -87,7 +87,11 @@ def scan_barcode_osx(*args_ignored, **kwargs_ignored):
     # This assumes the built macOS .app bundle which ends up putting the helper app in
     # .app/contrib/osx/CalinsQRReader/build/Release/CalinsQRReader.app.
     root_ec_dir = os.path.abspath(os.path.dirname(__file__) + "/../")
-    prog = root_ec_dir + "/" + "contrib/osx/CalinsQRReader/build/Release/CalinsQRReader.app/Contents/MacOS/CalinsQRReader"
+    candidates = [
+        os.path.abspath(os.path.join(root_ec_dir, "..", "Helpers", "CalinsQRReader.app", "Contents", "MacOS", "CalinsQRReader")),
+        root_ec_dir + "/" + "contrib/osx/CalinsQRReader/build/Release/CalinsQRReader.app/Contents/MacOS/CalinsQRReader",
+    ]
+    prog = next((p for p in candidates if os.path.exists(p)), candidates[-1])
     if not os.path.exists(prog):
         raise UserFacingException("Cannot start QR scanner: helper app not found.")
     data = ''
