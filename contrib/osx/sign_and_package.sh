@@ -5,31 +5,45 @@ set -euo pipefail
 APP_PATH="${1:?Usage: sign_and_package.sh <path/to/Electrum-NMC.app> <output.dmg> <output.app.zip>}"
 DMG_PATH="${2:?Missing output DMG path}"
 ZIP_PATH="${3:?Missing output app zip path}"
-ENTITLEMENTS="${ENTITLEMENTS:-contrib/osx/entitlements.plist}"
+ENTITLEMENTS="${ENTITLEMENTS:-contrib/osx/entitlements_nmc.plist}"
 SIGN_IDENTITY="${SIGN_IDENTITY:?SIGN_IDENTITY environment variable must be set}"
 
 echo "[sign] Signing nested binaries inside-out: ${APP_PATH}"
 
-# 1. Sign all nested Mach-O libraries and executables (excluding the main launcher, signed with .app)
+# 1. Sign all nested Mach-O libraries and executables (excluding the main launcher, signed with .app).
+# Pass --entitlements only to Mach-O executables (not .dylib/.so shared libraries).
 MAIN_BIN="${APP_PATH}/Contents/MacOS/Electrum-NMC"
 while IFS= read -r -d '' bin; do
     if [ "${bin}" = "${MAIN_BIN}" ]; then
         continue
     fi
-    if file -b "${bin}" | grep -q "Mach-O"; then
-        codesign --force --timestamp --options runtime \
-            --entitlements "${ENTITLEMENTS}" \
-            --sign "${SIGN_IDENTITY}" \
-            "${bin}"
+    FTYPE="$(file -b "${bin}")"
+    if echo "${FTYPE}" | grep -q "Mach-O"; then
+        if echo "${FTYPE}" | grep -q "executable"; then
+            codesign --force --timestamp --options runtime \
+                --entitlements "${ENTITLEMENTS}" \
+                --sign "${SIGN_IDENTITY}" \
+                "${bin}"
+        else
+            codesign --force --timestamp --options runtime \
+                --sign "${SIGN_IDENTITY}" \
+                "${bin}"
+        fi
     fi
 done < <(find "${APP_PATH}/Contents" -type f \( -name "*.dylib" -o -name "*.so" -o -perm +111 \) -print0)
 
 # 2. Sign nested .framework and .app bundles (deepest first, BSD-safe via python3)
 while IFS= read -r -d '' bundle; do
-    codesign --force --timestamp --options runtime \
-        --entitlements "${ENTITLEMENTS}" \
-        --sign "${SIGN_IDENTITY}" \
-        "${bundle}"
+    if [[ "${bundle}" == *.app ]]; then
+        codesign --force --timestamp --options runtime \
+            --entitlements "${ENTITLEMENTS}" \
+            --sign "${SIGN_IDENTITY}" \
+            "${bundle}"
+    else
+        codesign --force --timestamp --options runtime \
+            --sign "${SIGN_IDENTITY}" \
+            "${bundle}"
+    fi
 done < <(python3 - "${APP_PATH}/Contents" <<'PY'
 import os, sys
 root = sys.argv[1]

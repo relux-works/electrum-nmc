@@ -1130,6 +1130,12 @@ class ConfirmTxDialog(TxEditor):
         x_fee = run_hook('get_tx_extra_fee', self.wallet, self.tx)
         if x_fee:
             x_fee_address, x_fee_amount = x_fee
+            self.extra_fee_label.setText(_("Additional fees") + ": ")
             self.extra_fee_label.setVisible(True)
             self.extra_fee_value.setVisible(True)
             self.extra_fee_value.setText(self.main_window.format_amount_and_units(x_fee_amount))
+        # --- NMC-HOOK: confirm_tx_name_reg_fee ---
+        else:
+            from .nmc.tx_views import nmc_update_confirm_extra_fees
+            nmc_update_confirm_extra_fees(self)
+        # --- END NMC-HOOK ---

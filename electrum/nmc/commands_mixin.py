@@ -88,9 +88,35 @@ async def _allocate_destination(cmd_runner, memo: str, wallet: Abstract_Wallet) 
 async def _ensure_header_for_height(network, height: int) -> Optional[dict]:
     header = network.blockchain().read_header(height)
     if header is None and height <= constants.net.max_checkpoint():
-        await network.request_chunk(height, None)
+        iface = getattr(network, 'interface', None)
+        if iface is not None:
+            await iface.request_chunk_below_max_checkpoint(height=height)
     async with network.bhi_lock:
         return network.blockchain().read_header(height)
+
+
+_PERMANENT_QUEUE_BROADCAST_ERRORS = (
+    "tx-firstupdate-existing-name",
+    "name_firstupdate on existing name",
+    "bad-txns-inputs-missingorspent",
+    "missing inputs",
+    "inputs missing or spent",
+    "already in block chain",
+    "txn-already-known",
+    "tx-firstupdate-hash-mismatch",
+    "tx-firstupdate-nonnew-input",
+    "tx-firstupdate-invalid-rand",
+    "tx-nameupdate-expired",
+    "tx-name-invalid",
+    "tx-value-invalid",
+)
+
+
+def _is_permanent_queued_broadcast_error(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    if "tx-firstupdate-immature" in msg or "immature name_new" in msg:
+        return False
+    return any(tok in msg for tok in _PERMANENT_QUEUE_BROADCAST_ERRORS)
 
 
 def _round_ts(dt) -> Optional[int]:
@@ -357,7 +383,12 @@ class NamecoinCommandsMixin:
 
         if salt is None:
             txid_filter = [name_new_txid] if name_new_txid is not None else None
-            name_inputs = wallet.get_spendable_coins(None, include_names=True, only_uno_txids=txid_filter)
+            name_inputs = wallet.get_spendable_coins(
+                None,
+                confirmed_only=False if allow_early else None,
+                include_names=True,
+                only_uno_txids=txid_filter,
+            )
             for new_input in name_inputs:
                 new_op = new_input.name_op
                 if new_op is None or new_op["op"] != OP_NAME_NEW:
@@ -418,6 +449,7 @@ class NamecoinCommandsMixin:
             password=password,
             locktime=locktime,
             name_input_txids=[name_new_txid],
+            allow_unconfirmed_name_input=allow_early,
         )
         return tx.serialize()
 
@@ -604,6 +636,7 @@ class NamecoinCommandsMixin:
                 new_addr = o.address
                 break
 
+        firstupdate_txid = None
         try:
             firstupdate_tx = await self.name_firstupdate(
                 identifier,
@@ -628,11 +661,17 @@ class NamecoinCommandsMixin:
             firstupdate_txid = await self.queuetransaction(
                 firstupdate_tx, 12, trigger_txid=new_txid, wallet=wallet
             )
+            await self.broadcast(new_tx)
         except Exception:
-            await self.removelocaltx(new_txid, wallet=wallet)
+            if firstupdate_txid:
+                wallet.adb.unqueue_transaction(firstupdate_txid)
+            try:
+                await self.removelocaltx(new_txid, wallet=wallet)
+            except Exception:
+                pass
+            wallet.save_db()
             raise
 
-        await self.broadcast(new_tx)
         return {
             "name_new_txid": new_txid,
             "name_firstupdate_txid": firstupdate_txid,
@@ -710,9 +749,13 @@ class NamecoinCommandsMixin:
                 tx_hex = queue_item["tx"]
                 try:
                     await self.broadcast(tx_hex)
+                    to_unqueue.append(txid)
                 except Exception as e:
                     errors[txid] = str(e)
-                to_unqueue.append(txid)
+                    # Only unqueue on permanent consensus failures; keep queued on transient network errors
+                    # so NAME_FIRSTUPDATE (and any non-deterministic salt) is never lost.
+                    if _is_permanent_queued_broadcast_error(e):
+                        to_unqueue.append(txid)
 
         for txid in to_unqueue:
             wallet.adb.unqueue_transaction(txid)
@@ -752,20 +795,34 @@ class NamecoinCommandsMixin:
         proof_items = await self.network.get_name_value_proof(sh)
         used_value_proof = proof_items is not None
         if used_value_proof:
-            # get_value_proof returns newest-first entries with {'height', 'tx', 'tx_merkle'}
-            candidates = list(proof_items)
+            # Never trust server ordering: sort confirmed candidates newest-first by (height, tx_merkle.pos)
+            candidates = [c for c in proof_items if isinstance(c, dict) and isinstance(c.get("height"), int)]
+            candidates.sort(
+                key=lambda c: (
+                    0 if c["height"] <= 0 else 1,
+                    -c["height"],
+                    -(c["tx_merkle"].get("pos", 0) if isinstance(c.get("tx_merkle"), dict) else 0),
+                )
+            )
         else:
             txs = await self.network.get_history_for_scripthash(sh)
-            candidates = list(reversed(txs))
+            candidates = [c for c in reversed(txs) if isinstance(c, dict) and isinstance(c.get("height"), int)]
+            candidates.sort(key=lambda c: (0 if c["height"] <= 0 else 1, -c["height"]))
 
         local_chain_height = self.network.get_local_height()
         server_chain_height = self.network.get_server_height()
-        max_chain_height = max(local_chain_height, server_chain_height)
+        if local_chain_height <= 0 or server_chain_height > local_chain_height + 12:
+            raise NotSynchronizedException(
+                f'The blockchain is still syncing (local chain height {local_chain_height}, '
+                f'server chain height {server_chain_height})'
+            )
 
-        unexpired_height = max_chain_height - constants.net.NAME_EXPIRATION + 1
-        un_semi_expired_height = max_chain_height - constants.net.NAME_SEMI_EXPIRATION + 1
+        # Base expiration/verification windows strictly on our PoW-verified local chain height
+        # so an unverified server_chain_height cannot falsely expire a live name.
+        unexpired_height = local_chain_height - constants.net.NAME_EXPIRATION + 1
+        un_semi_expired_height = local_chain_height - constants.net.NAME_SEMI_EXPIRATION + 1
         unverified_height = local_chain_height - 12 + 1
-        unmined_height = max_chain_height - 18 + 1
+        unmined_height = local_chain_height - 18 + 1
 
         tx_best = None
         expired_tx_exists = False
@@ -830,6 +887,8 @@ class NamecoinCommandsMixin:
             pos = merkle_info.get("pos")
             merkle_branch = merkle_info.get("merkle")
             header = await _ensure_header_for_height(self.network, height)
+            if header is None:
+                raise NotSynchronizedException(f"Missing verified block header at height {height}")
             verify_tx_is_in_block(txid, merkle_branch, pos, header, height)
         else:
             txid = tx_best["tx_hash"]
@@ -842,6 +901,8 @@ class NamecoinCommandsMixin:
             pos = merkle.get('pos')
             merkle_branch = merkle.get('merkle')
             header = await _ensure_header_for_height(self.network, height)
+            if header is None:
+                raise NotSynchronizedException(f"Missing verified block header at height {height}")
             verify_tx_is_in_block(txid, merkle_branch, pos, header, height)
 
             if wallet and wallet.db.get_transaction(txid) is not None:
@@ -917,26 +978,27 @@ class NamecoinCommandsMixin:
             if height <= 0:
                 continue
 
-            try:
-                await _ensure_header_for_height(self.network, height)
-                merkle = await self.network.get_merkle_for_transaction(txid, height)
-                if height != merkle.get('block_height'):
-                    continue
-                pos = merkle.get('pos')
-                merkle_branch = merkle.get('merkle')
-                header = await _ensure_header_for_height(self.network, height)
-                verify_tx_is_in_block(txid, merkle_branch, pos, header, height)
-            except Exception:
-                continue
+            await _ensure_header_for_height(self.network, height)
+            merkle = await self.network.get_merkle_for_transaction(txid, height)
+            if height != merkle.get('block_height'):
+                raise Exception(
+                    f'requested height {height} differs from received height {merkle.get("block_height")} for txid {txid}'
+                )
+            pos = merkle.get('pos')
+            merkle_branch = merkle.get('merkle')
+            header = await _ensure_header_for_height(self.network, height)
+            if header is None:
+                raise NotSynchronizedException(f"Missing verified block header at height {height}")
+            verify_tx_is_in_block(txid, merkle_branch, pos, header, height)
 
             tx = wallet.db.get_transaction(txid) if wallet else None
             if tx is None:
                 raw = await self.network.get_transaction(txid)
                 if not raw:
-                    continue
+                    raise Exception(f"Unknown transaction (txid {txid})")
                 tx = Transaction(raw)
             if tx.txid() != txid:
-                continue
+                raise Exception(f"txid mismatch ({tx.txid()} vs {txid})")
 
             for idx, o in enumerate(tx.outputs()):
                 if o.name_op is None or "name" not in o.name_op:

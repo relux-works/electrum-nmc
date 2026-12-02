@@ -19,7 +19,7 @@ services:
       - -rpcallowip=172.16.0.0/12
       - -rpcallowip=192.168.0.0/16
       - -rpcuser=${NMC_RPC_USER:-namecoin}
-      - -rpcpassword=${NMC_RPC_PASSWORD:-changeme_strong_password}
+      - -rpcpassword=${NMC_RPC_PASSWORD:?Set a strong NMC_RPC_PASSWORD in .env}
       - -dbcache=${NMC_DBCACHE:-1024}
     ports:
       - "${NMC_P2P_BIND:-0.0.0.0:8334}:8334"
@@ -28,7 +28,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - namecoin-cli -datadir=/data -rpcuser="${NMC_RPC_USER:-namecoin}" -rpcpassword="${NMC_RPC_PASSWORD:-changeme_strong_password}" getblockchaininfo > /dev/null
+        - namecoin-cli -datadir=/data -rpcuser="${NMC_RPC_USER:-namecoin}" -rpcpassword="${NMC_RPC_PASSWORD:?}" getblockchaininfo > /dev/null
       interval: 15s
       timeout: 10s
       retries: 20
@@ -39,7 +39,7 @@ services:
       context: .
       dockerfile: Dockerfile.electrumx
       args:
-        ELECTRUMX_REF: ${ELECTRUMX_REF:-master}
+        ELECTRUMX_REF: ${ELECTRUMX_REF:-b267f3c5ff72f5645bfb40f1da1b7508bf7a6883}
     container_name: nmc-electrumx
     restart: unless-stopped
     depends_on:
@@ -48,7 +48,7 @@ services:
     environment:
       COIN: Namecoin
       NET: mainnet
-      DAEMON_URL: http://${NMC_RPC_USER:-namecoin}:${NMC_RPC_PASSWORD:-changeme_strong_password}@namecoind:8336/
+      DAEMON_URL: http://${NMC_RPC_USER:-namecoin}:${NMC_RPC_PASSWORD:?}@namecoind:8336/
       DB_ENGINE: leveldb
       DB_DIRECTORY: /data/db
       CACHE_MB: ${ELECTRUMX_CACHE_MB:-1200}
@@ -56,8 +56,8 @@ services:
       SSL_CERTFILE: /data/ssl/server.crt
       SSL_KEYFILE: /data/ssl/server.key
       MAX_SEND: "20000000"
-      COST_SOFT_LIMIT: "0"
-      COST_HARD_LIMIT: "0"
+      COST_SOFT_LIMIT: ${ELECTRUMX_COST_SOFT_LIMIT:-1000}
+      COST_HARD_LIMIT: ${ELECTRUMX_COST_HARD_LIMIT:-10000}
       PEER_DISCOVERY: ${ELECTRUMX_PEER_DISCOVERY:-off}
       PEER_ANNOUNCE: ""
       BANNER_FILE: ""

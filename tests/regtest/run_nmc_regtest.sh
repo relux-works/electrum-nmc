@@ -138,9 +138,12 @@ mine_and_sync 2
 LIST_AFTER_MAX="$(elx -w "${WALLET_PATH}" name_list)"
 echo "${LIST_AFTER_MAX}" | "${PYTHON_BIN}" -c "import json,sys; lst=json.load(sys.stdin); assert any(x['name']=='d/regtest-e2e' for x in lst), f'Name UTXO was burned! {lst}'"
 
-echo "[regtest] 7. Testing name_autoregister + updatequeuedtransactions..."
+echo "[regtest] 7. Testing name_autoregister + automatic daemon queued-tx broadcast..."
 elx -w "${WALLET_PATH}" name_autoregister d/auto-e2e --value '{"ip":"1.1.1.1"}' --feerate 120 >/dev/null
 mine_and_sync 12
+# Give daemon's blockchain_updated callback a moment to auto-broadcast queued NAME_FIRSTUPDATE
+sleep 3
+# Calling updatequeuedtransactions again must be idempotent
 elx -w "${WALLET_PATH}" updatequeuedtransactions >/dev/null
 mine_and_sync 12
 SHOW_AUTO="$(elx -w "${WALLET_PATH}" name_show d/auto-e2e)"

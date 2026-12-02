@@ -26,7 +26,7 @@ def txout_get_value_display(txout) -> Union[int, str]:
         return txout.value
     if txout.name_op is None:
         return txout.value
-    return txout.value - NAME_LOCKED_VALUE
+    return txout.value - min(txout.value, NAME_LOCKED_VALUE)
 
 
 def txout_set_value_display(txout, value: Union[int, str]) -> None:
@@ -52,16 +52,18 @@ def txin_value_sats_display(txin) -> Optional[int]:
         return None
     if txin.name_op is None:
         return val
-    return val - NAME_LOCKED_VALUE
+    return val - min(val, NAME_LOCKED_VALUE)
 
 
 def nmc_scriptcode_for_sighash(txin, base_script: bytes) -> bytes:
-    """Prepend the Namecoin name_op prefix to scriptCode for legacy P2PK/P2PKH inputs.
+    """Return exact consensus scriptCode for legacy P2PK/P2PKH Namecoin inputs.
 
     Per Namecoin consensus rules, P2PK and P2PKH sighash preimages include the
-    leading name script prefix; P2SH and SegWit (BIP143) inputs do NOT.
+    exact on-chain leading name script prefix (preserving historical <20-byte
+    salts and non-canonical push opcodes); P2SH and SegWit (BIP143) do NOT.
     """
-    from ..transaction import get_script_type_from_output_script
+    from ..bitcoin import opcodes
+    from ..transaction import get_script_type_from_output_script, script_GetOp
 
     name_op = txin.name_op
     if name_op is None:
@@ -72,7 +74,16 @@ def nmc_scriptcode_for_sighash(txin, base_script: bytes) -> bytes:
     if spk is not None:
         script_type = get_script_type_from_output_script(spk)
         if script_type in ('p2pkh', 'p2pk'):
-            return name_op_to_script(name_op) + base_script
+            # Strip any OP_CODESEPARATOR (unlikely in P2PK/P2PKH, matches Bitcoin/Namecoin FindAndDelete)
+            if bytes([opcodes.OP_CODESEPARATOR]) not in spk:
+                return spk
+            cleaned = bytearray()
+            pos = 0
+            for op, _data, next_pos in script_GetOp(spk):
+                if op != opcodes.OP_CODESEPARATOR:
+                    cleaned.extend(spk[pos:next_pos])
+                pos = next_pos
+            return bytes(cleaned)
     return base_script
 
 

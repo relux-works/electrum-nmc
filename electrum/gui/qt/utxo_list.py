@@ -102,7 +102,9 @@ class UTXOList(MyTreeView):
     def update(self):
         # not calling maybe_defer_update() as it interferes with coincontrol status bar
         self.proxy.setDynamicSortFilter(False)  # temp. disable re-sorting after every change
-        utxos = self.wallet.get_utxos()
+        # --- NMC-HOOK: utxo_list_exclude_names ---
+        utxos = self.wallet.get_utxos(include_names=False)
+        # --- END NMC-HOOK ---
         self._maybe_reset_coincontrol(utxos)
         self._utxo_dict = dict([(utxo.prevout.to_str(), utxo) for utxo in utxos])
         self.std_model.clear()

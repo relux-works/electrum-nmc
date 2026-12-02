@@ -27,3 +27,13 @@ def append_name_op_to_cursor(cursor, txout, text_format) -> None:
     if name_op is not None:
         cursor.insertText(format_name_op(name_op), text_format)
         cursor.insertBlock()
+
+
+def nmc_update_confirm_extra_fees(dialog) -> None:
+    """Display the 0.01 NMC Name Registration Fee row in ConfirmTxDialog when applicable."""
+    name_fee = get_tx_name_registration_fee(dialog.tx) if dialog.tx else 0
+    dialog.extra_fee_label.setText(_("Name Registration Fee") + ": ")
+    dialog.extra_fee_label.setVisible(bool(name_fee))
+    dialog.extra_fee_value.setVisible(bool(name_fee))
+    if name_fee:
+        dialog.extra_fee_value.setText(dialog.main_window.format_amount_and_units(name_fee))

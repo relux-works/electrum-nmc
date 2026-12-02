@@ -14,7 +14,7 @@ Unlike legacy Electrum-NMC forks that diverged by thousands of tangled commits, 
 ## Features
 
 - Full **AuxPoW** merged-mining header verification (compatible with ElectrumX protocol `1.4.3` and `1.6`)
-- Updated `servers.json` with live TLS ElectrumX servers + Tor `.onion` endpoints, and **405 cryptographically AuxPoW-verified checkpoints** (`height 816,479`)
+- Updated `servers.json` with live multi-operator TLS ElectrumX servers (`electrumx.testls.space`, `electrumx2.testls.space`, `nmc2.bitcoins.sk`) + Tor `.onion` endpoints, and **405 cryptographically AuxPoW-verified checkpoints** (`height 816,479`). *For high-value `.bit` domains, running your own private Namecoin Core + ElectrumX server (`infra/docker/`) is strongly recommended.*
 - Complete Namecoin name operations: `name_new`, `name_firstupdate`, `name_update`, `name_autoregister`, `name_show` (protocol `1.4.3+` single-RTT `blockchain.name.get_value_proof` + fallback), `name_list`, `name_history`, `queuetransaction`, `updatequeuedtransactions`
 - **UTXO Protection:** Normal sends and spend-max (`!`) automatically exclude `0.01 NMC` name UTXOs so names can never be accidentally burned
 - Modern **PyQt6** GUI: **Buy Names**, **Manage Names**, **Configure Name** (real-time JSON/CBOR validation & 520-byte counter), and **DNS Record Editor** (IPv4/IPv6/Tor/I2P/IPFS/IPNS/CNAME/NS/DS/TLS/SSHFP/SRV/TXT/IMPORT)

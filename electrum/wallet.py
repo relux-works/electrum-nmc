@@ -573,6 +573,9 @@ class Abstract_Wallet(ABC, Logger, EventListener):
 
     def can_have_lightning(self) -> bool:
         """ whether this wallet can create new channels """
+        # --- NMC-HOOK: disable_lightning ---
+        return False
+        # --- END NMC-HOOK ---
         # we want static_remotekey to be a wallet address
         if not self.txin_type == 'p2wpkh':
             return False
@@ -969,7 +972,8 @@ class Abstract_Wallet(ABC, Logger, EventListener):
                     is_relevant = True
                     assert value is not None
                     # --- NMC-HOOK: wallet_delta_display_in ---
-                    v_in_mine += self.adb.get_txin_value(txin, address=addr, display=True)
+                    disp_in = self.adb.get_txin_value(txin, address=addr, display=True)
+                    v_in_mine += value if disp_in is None else disp_in
                     # --- END NMC-HOOK ---
                 if value is None:
                     v_in = None
@@ -1237,12 +1241,15 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         frozen_coins = {utxo.prevout.to_str() for utxo in self.get_utxos()
                         if self.is_frozen_coin(utxo)}
         if not frozen_coins:  # shortcut
-            return self.adb.get_balance(frozen_addresses)
-        c1, u1, x1 = self.get_balance()
+            # --- NMC-HOOK: hide_expired_balance ---
+            return self.adb.get_balance(frozen_addresses, hide_expired=True)
+        c1, u1, x1 = self.get_balance(hide_expired=True)
         c2, u2, x2 = self.get_balance(
             excluded_addresses=frozen_addresses,
             excluded_coins=frozen_coins,
+            hide_expired=True,
         )
+        # --- END NMC-HOOK ---
         return c1-c2, u1-u2, x1-x2
 
     def get_balances_for_piechart(self) -> PiechartBalance:
@@ -1250,7 +1257,9 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         Do not use for NotEnoughFunds checks. Use get_spendable_balance_sat() instead.
         """
         # return only positive values
-        c, u, x = self.get_balance()
+        # --- NMC-HOOK: hide_expired_piechart ---
+        c, u, x = self.get_balance(hide_expired=True)
+        # --- END NMC-HOOK ---
         fc, fu, fx = self.get_frozen_balance()
         lightning = self.lnworker.get_balance() if self.has_lightning() else 0
         f_lightning = self.lnworker.get_balance(frozen=True) if self.has_lightning() else 0
@@ -1939,6 +1948,10 @@ class Abstract_Wallet(ABC, Logger, EventListener):
             # tx must have opted-in for RBF (even if local, for consistency)
             if not self.can_rbf_tx(tx):
                 continue
+            # --- NMC-HOOK: no_batch_name_tx ---
+            if any(o.name_op is not None for o in tx.outputs()):
+                continue
+            # --- END NMC-HOOK ---
             # reject merge if we need to spend outputs from the base tx
             remaining_amount = sum(c.value_sats() for c in coins if c.prevout.txid.hex() != tx.txid())
             change_amount = sum(o.value for o in tx.outputs() if self.is_change(o.address))
@@ -2267,6 +2280,10 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         tx.locktime = locktime
         if tx_version is not None:
             tx.version = tx_version
+        # --- NMC-HOOK: enforce_nmc_tx_version_and_lock ---
+        from .nmc.wallet_hooks import nmc_finalize_unsigned_tx
+        nmc_finalize_unsigned_tx(tx)
+        # --- END NMC-HOOK ---
         tx.rbf_merge_txid = rbf_merge_txid
         tx.add_info_from_wallet(self)
         run_hook('make_unsigned_transaction', self, tx)
@@ -2497,22 +2514,12 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         old_inputs = list(tx.inputs())
         old_outputs = list(tx.outputs())
         # change address
-        old_change_addrs = [o.address for o in old_outputs if self.is_change(o.address)]
+        # --- NMC-HOOK: rbf_coinchooser_preserve_names ---
+        from .nmc.wallet_hooks import nmc_bump_fee_fixed_outputs
+        old_change_addrs = [o.address for o in old_outputs if self.is_change(o.address) and o.name_op is None]
         change_addrs = self.get_change_addresses_for_new_transaction(old_change_addrs)
-        # which outputs to keep?
-        if old_change_addrs:
-            fixed_outputs = list(filter(lambda o: not self.is_change(o.address), old_outputs))
-        else:
-            if all(self.is_mine(o.address) for o in old_outputs):
-                # all outputs are is_mine and none of them are change.
-                # we bail out as it's unclear what the user would want!
-                # the coinchooser bump fee method is probably not a good idea in this case
-                raise CannotBumpFee(_('All outputs are non-change is_mine'))
-            old_not_is_mine = list(filter(lambda o: not self.is_mine(o.address), old_outputs))
-            if old_not_is_mine:
-                fixed_outputs = old_not_is_mine
-            else:
-                fixed_outputs = old_outputs
+        fixed_outputs = nmc_bump_fee_fixed_outputs(self, old_outputs, old_change_addrs)
+        # --- END NMC-HOOK ---
         if not fixed_outputs:
             raise CannotBumpFee(_('Could not figure out which outputs to keep'))
 
@@ -2557,7 +2564,9 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         outputs = tx._outputs  # note: we will mutate this directly
 
         # use own outputs
-        s = list(filter(lambda o: self.is_mine(o.address), outputs))
+        # --- NMC-HOOK: rbf_dec_change_protect_names ---
+        s = list(filter(lambda o: self.is_mine(o.address) and self._is_rbf_allowed_to_touch_tx_output(o), outputs))
+        # --- END NMC-HOOK ---
         if not s:
             raise CannotBumpFee('No suitable output')
 
@@ -2650,6 +2659,10 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         return PartialTransaction.from_io(inputs, outputs)
 
     def _is_rbf_allowed_to_touch_tx_output(self, txout: TxOutput) -> bool:
+        # --- NMC-HOOK: rbf_protect_name_output ---
+        if txout.name_op is not None:
+            return False
+        # --- END NMC-HOOK ---
         # 2fa fee outputs if present, should not be removed or have their value decreased
         if self.is_billing_address(txout.address):
             return False
@@ -2659,6 +2672,11 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         return True
 
     def can_rbf_tx(self, tx: Transaction, *, is_dscancel: bool = False) -> bool:
+        # --- NMC-HOOK: nmc_can_rbf_tx ---
+        from .nmc.wallet_hooks import nmc_can_rbf_tx
+        if not nmc_can_rbf_tx(self, tx, is_dscancel=is_dscancel):
+            return False
+        # --- END NMC-HOOK ---
         # do not mutate LN funding txs, as that would change their txid
         if not is_dscancel and self.is_lightning_funding_tx(tx.txid()):
             return False
@@ -2715,8 +2733,10 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         txid = tx.txid()
         for i, o in enumerate(tx.outputs()):
             address, value = o.address, o.value
-            if self.is_mine(address):
+            # --- NMC-HOOK: cpfp_skip_names ---
+            if self.is_mine(address) and o.name_op is None:
                 break
+            # --- END NMC-HOOK ---
         else:
             raise CannotCPFP(_("Could not find suitable output"))
         coins = self.adb.get_addr_utxo(address)

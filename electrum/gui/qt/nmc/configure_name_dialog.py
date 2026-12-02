@@ -39,6 +39,7 @@ dialogs = []
 def show_configure_name(identifier, value, parent, is_new):
     d = ConfigureNameDialog(identifier, value, parent, is_new)
     dialogs.append(d)
+    d.finished.connect(lambda _res, dlg=d: dialogs.remove(dlg) if dlg in dialogs else None)
     d.show()
 
 
@@ -181,6 +182,8 @@ class ConfigureNameDialog(QDialog, MessageBoxMixin):
             self.main_window.show_message(_("Error creating update for ") + formatted_name + ": " + str(e))
             return
 
+        if not tx:
+            return
         try:
             broadcast(tx)
         except Exception as e:
@@ -211,11 +214,13 @@ class ConfigureNameDialog(QDialog, MessageBoxMixin):
             if ok_btn:
                 ok_btn.setDisabled(len(value) > 520)
 
+            # Only treat hex as CBOR when it decodes to a CBOR map (dict); scalar ASCII strings
+            # such as "0", "a1", "b12" can accidentally parse as CBOR ints/strings.
             try:
                 cbor_data = cbor2.loads(value)
-                if not isinstance(cbor_data, dict):
+                if isinstance(cbor_data, dict):
                     self.ui.btnDNSEditor.setDisabled(True)
-                return
+                    return
             except Exception:
                 pass
 

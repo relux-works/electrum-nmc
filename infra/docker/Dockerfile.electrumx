@@ -2,7 +2,7 @@
 FROM python:3.11-slim-bookworm
 
 ARG ELECTRUMX_REPO=https://github.com/spesmilo/electrumx.git
-ARG ELECTRUMX_REF=master
+ARG ELECTRUMX_REF=b267f3c5ff72f5645bfb40f1da1b7508bf7a6883
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -33,11 +33,13 @@ old = """        cursor = 0
             cursor = next_cursor
             height += 1"""
 new = """        cursor = 0
-        for height in range(start_height, start_height + count):
+        height = start_height
+        while cursor < len(headers):
             next_cursor = cursor + self.db.header_len(height)
             header = headers[cursor:next_cursor]
             result['headers'].append(header.hex())
-            cursor = next_cursor"""
+            cursor = next_cursor
+            height += 1"""
 if old in src:
     path.write_text(src.replace(old, new, 1), encoding="utf-8")
     print(f"Patched AuxPoW protocol 1.6 block_headers_array in {path}")
@@ -63,8 +65,8 @@ ENV COIN=Namecoin \
     SSL_CERTFILE=/data/ssl/server.crt \
     SSL_KEYFILE=/data/ssl/server.key \
     MAX_SEND=20000000 \
-    COST_SOFT_LIMIT=0 \
-    COST_HARD_LIMIT=0 \
+    COST_SOFT_LIMIT=1000 \
+    COST_HARD_LIMIT=10000 \
     ALLOW_ROOT=1
 
 EXPOSE 50001 50002 51001 51002

@@ -49,6 +49,7 @@ def show_configure_dns(value, parent):
 
     d = ConfigureDNSDialog(value, parent)
     dialogs.append(d)
+    d.finished.connect(lambda _res, dlg=d: dialogs.remove(dlg) if dlg in dialogs else None)
     d.show()
 
 
@@ -162,7 +163,16 @@ class ConfigureDNSDialog(QDialog, MessageBoxMixin):
             ui = Ui_DNSSubDomainDialog()
             ui.setupUi(d)
             ui.labelDomainName.setText(self.base_domain)
-            ui.btnAdd.accepted.connect(lambda: self.add_domain(ui.editSubDomain.text() + "." + self.base_domain))
+
+            def _accept_subdomain():
+                sub = ui.editSubDomain.text().strip().rstrip('.')
+                if not sub:
+                    self.ui.comboDomain.setCurrentIndex(0)
+                    return
+                self.add_domain(sub + "." + self.base_domain)
+
+            ui.btnAdd.accepted.connect(_accept_subdomain)
+            d.finished.connect(lambda _res, dlg=d: dialogs.remove(dlg) if dlg in dialogs else None)
             dialogs.append(d)
             d.show()
 
@@ -437,6 +447,9 @@ class ConfigureDNSDialog(QDialog, MessageBoxMixin):
         model = table.model()
         for row in rows:
             model.removeRow(row)
+        self.editing_row = None
+        for tab_index in range(self.ui.tabRecords.count()):
+            self.ui.tabRecords.setTabEnabled(tab_index, True)
         self.update_byte_usage()
 
     def get_records(self):

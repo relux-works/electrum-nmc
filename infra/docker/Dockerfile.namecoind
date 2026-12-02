@@ -11,13 +11,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN set -eu; \
     case "${TARGETARCH}" in \
-        amd64) ARCH_TRIPLE="x86_64-linux-gnu" ;; \
-        arm64) ARCH_TRIPLE="aarch64-linux-gnu" ;; \
+        amd64) \
+            ARCH_TRIPLE="x86_64-linux-gnu"; \
+            EXPECTED_SHA256="6f12031926f0999b8507e073648cc2b4488d452531301a2244a562a92f2f7860" ;; \
+        arm64) \
+            ARCH_TRIPLE="aarch64-linux-gnu"; \
+            EXPECTED_SHA256="77aef8490aa33a4780d52fb92956ea2828604111621bade4e1f1283a486033eb" ;; \
         *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     TARBALL="namecoin-${NAMECOIN_VERSION}-${ARCH_TRIPLE}.tar.gz"; \
     URL="https://www.namecoin.org/files/namecoin-core/namecoin-core-${NAMECOIN_VERSION}/${TARBALL}"; \
     curl -fsSL "${URL}" -o "/tmp/${TARBALL}"; \
+    if [ "${NAMECOIN_VERSION}" = "28.0" ]; then \
+        echo "${EXPECTED_SHA256}  /tmp/${TARBALL}" | sha256sum -c -; \
+    fi; \
     tar -xzf "/tmp/${TARBALL}" -C /tmp; \
     install -m 0755 /tmp/namecoin-*/bin/namecoind /usr/local/bin/namecoind; \
     install -m 0755 /tmp/namecoin-*/bin/namecoin-cli /usr/local/bin/namecoin-cli; \

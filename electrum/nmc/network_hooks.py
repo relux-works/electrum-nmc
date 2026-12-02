@@ -77,3 +77,39 @@ async def get_name_value_proof(interface, scripthash: str, cp_height: Optional[i
     if isinstance(res, dict) and scripthash in res and isinstance(res[scripthash], list):
         return res[scripthash]
     return None
+
+
+def nmc_register_daemon_callbacks(daemon) -> None:
+    """Register blockchain_updated callback on Daemon to auto-broadcast queued name txs."""
+    import asyncio
+    from .. import util
+    from ..commands import Commands
+
+    if getattr(daemon, '_nmc_queued_cb_registered', False):
+        return
+    daemon._nmc_queued_cb_registered = True
+    daemon._nmc_queued_lock = asyncio.Lock()
+
+    async def _flush_all_wallets():
+        if daemon._nmc_queued_lock.locked():
+            return
+        async with daemon._nmc_queued_lock:
+            if not daemon.network or not daemon.network.is_connected():
+                return
+            cmd_runner = Commands(config=daemon.config, network=daemon.network, daemon=daemon)
+            for wallet in list(daemon.get_wallets().values()):
+                queued = getattr(wallet.db, 'queued_transactions', None)
+                if not queued:
+                    continue
+                try:
+                    await cmd_runner.updatequeuedtransactions(wallet=wallet)
+                except Exception as e:
+                    daemon.logger.warning(f"nmc queued tx auto-broadcast failed: {e!r}")
+
+    def _on_blockchain_updated(*_args):
+        loop = getattr(daemon, 'asyncio_loop', None)
+        if loop is not None and not loop.is_closed():
+            asyncio.run_coroutine_threadsafe(_flush_all_wallets(), loop)
+
+    daemon._nmc_on_blockchain_updated = _on_blockchain_updated
+    util.register_callback(_on_blockchain_updated, ['blockchain_updated'])

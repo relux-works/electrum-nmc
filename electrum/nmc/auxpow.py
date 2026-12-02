@@ -343,6 +343,25 @@ def calc_merkle_index(chain_id: int, nonce: int, merkle_size: int) -> int:
     return rand % merkle_size
 
 
+def _hash_merkle_root_auxpow(merkle_branch: List[str], target_hash: str, index: int) -> str:
+    """Compute AuxPoW merkle root matching Namecoin Core's CAuxPow::CheckMerkleBranch.
+
+    Unlike Bitcoin transaction merkle proofs (SPV.hash_merkle_root), AuxPoW
+    chain merkle trees may legitimately duplicate slots across merged-mined
+    chains, so CVE-2012-2459 LeftSiblingDuplicate rejection must NOT apply here.
+    """
+    h = bfh(target_hash)[::-1]
+    idx = index
+    for item in merkle_branch:
+        sibling = bfh(item)[::-1]
+        if idx & 1:
+            h = sha256d(sibling + h)
+        else:
+            h = sha256d(h + sibling)
+        idx >>= 1
+    return h[::-1].hex()
+
+
 def verify_auxpow(header: dict) -> None:
     """Verify Namecoin AuxPoW proof attached to `header`."""
     from .. import blockchain, verifier
@@ -350,6 +369,10 @@ def verify_auxpow(header: dict) -> None:
     auxhash = blockchain.hash_header(header)
     if 'auxpow' not in header:
         raise AuxPowVerifyError("AuxPoW header missing for AuxPoW-active block")
+    if get_chain_id(header) != constants.net.AUXPOW_CHAIN_ID:
+        raise AuxPowVerifyError(
+            f"Aux POW header has wrong chain ID: {get_chain_id(header)} != {constants.net.AUXPOW_CHAIN_ID}"
+        )
     auxpow = header['auxpow']
 
     parent_block = auxpow['parent_header']
@@ -371,7 +394,7 @@ def verify_auxpow(header: dict) -> None:
     if len(chain_merkle_branch) > 30:
         raise AuxPoWChainMerkleTooLongError("Aux POW chain merkle branch too long")
 
-    root_hash_bytes = bfh(verifier.SPV.hash_merkle_root(chain_merkle_branch, auxhash, chain_index))
+    root_hash_bytes = bfh(_hash_merkle_root_auxpow(chain_merkle_branch, auxhash, chain_index))
 
     if verifier.SPV.hash_merkle_root(coinbase_merkle_branch, coinbase_hash, coinbase_index) != parent_block['merkle_root']:
         raise AuxPoWBadCoinbaseMerkleBranchError("Aux POW merkle root incorrect")

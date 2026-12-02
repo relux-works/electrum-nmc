@@ -315,7 +315,9 @@ class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logg
             config.AUTOMATIC_CENTRALIZED_UPDATE_CHECKS = bool(choice)
 
         self._update_check_thread = None
-        if config.AUTOMATIC_CENTRALIZED_UPDATE_CHECKS:
+        # --- NMC-HOOK: disable_btc_auto_update_check ---
+        if False and config.AUTOMATIC_CENTRALIZED_UPDATE_CHECKS:
+        # --- END NMC-HOOK ---
             # The references to both the thread and the window need to be stored somewhere
             # to prevent GC from getting in our way.
             def on_version_received(v):
@@ -887,7 +889,9 @@ class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logg
         if d:
             self.show_send_tab()
             host = self.network.get_parameters().server.host
-            self.handle_payment_identifier('bitcoin:%s?message=donation for %s' % (d, host))
+            # --- NMC-HOOK: donate_namecoin_uri ---
+            self.handle_payment_identifier('namecoin:%s?message=donation for %s' % (d, host))
+            # --- END NMC-HOOK ---
         else:
             self.show_error(_('No donation address for this server'))
 
@@ -923,7 +927,9 @@ class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logg
         webopen('file:///' + filename)
 
     def show_update_check(self, version=None):
-        self.gui_object._update_check = UpdateCheck(latest_version=version)
+        # --- NMC-HOOK: nmc_update_check ---
+        self.nmc_show_update_check()
+        # --- END NMC-HOOK ---
 
     def show_report_bug(self):
         msg = ' '.join([
@@ -2670,11 +2676,9 @@ class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logg
         privkeys = get_pk()
 
         def on_success(result):
-            coins, keypairs = result
-            outputs = [PartialTxOutput.from_address_and_value(addr, value='!')]
-            self.warn_if_watching_only()
-            self.send_tab.pay_onchain_dialog(
-                outputs, external_keypairs=keypairs, get_coins=lambda *args, **kwargs: coins)
+            # --- NMC-HOOK: gui_sweep_preserve_names ---
+            self.nmc_on_sweep_prepared(result, addr)
+            # --- END NMC-HOOK ---
         def on_failure(exc_info):
             self.on_error(exc_info)
         msg = _('Preparing sweep transaction...')

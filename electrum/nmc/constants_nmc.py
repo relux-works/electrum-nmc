@@ -100,6 +100,7 @@ def configure_namecoin_networks(constants_mod) -> None:
     constants_mod.GIT_REPO_URL = GIT_REPO_URL
     constants_mod.GIT_REPO_ISSUES_URL = GIT_REPO_ISSUES_URL
     constants_mod.RELEASE_NOTES_URL = RELEASE_NOTES_URL
+    constants_mod.BIP39_WALLET_FORMATS = read_nmc_json('bip39_wallet_formats.json')
 
     # Override AbstractNet defaults cleanly
     constants_mod.AbstractNet.AUXPOW_CHAIN_ID = 0x0001

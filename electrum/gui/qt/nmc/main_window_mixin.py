@@ -286,3 +286,29 @@ class NamecoinMainWindowMixin:
                 )
         except Exception as e:
             self.logger.warning(f"update_queued_transactions error: {e!r}")
+
+    def nmc_show_update_check(self):
+        from electrum import constants, version
+
+        releases_url = f"{constants.GIT_REPO_URL}/releases"
+        self.show_message(
+            _("Electrum-NMC {} releases are published at:<br/><a href='{u}'>{u}</a>").format(
+                version.ELECTRUM_VERSION, u=releases_url
+            ),
+            rich_text=True,
+        )
+
+    def nmc_on_sweep_prepared(self, result, addr: str):
+        from electrum.nmc.wallet_hooks import nmc_prepare_gui_sweep
+        from electrum.util import UserFacingException
+
+        coins, keypairs = result
+        try:
+            coins, outputs = nmc_prepare_gui_sweep(coins, to_address=addr, network=self.network)
+        except UserFacingException as e:
+            self.show_error(str(e))
+            return
+        self.warn_if_watching_only()
+        self.send_tab.pay_onchain_dialog(
+            outputs, external_keypairs=keypairs, get_coins=lambda *args, **kwargs: coins
+        )

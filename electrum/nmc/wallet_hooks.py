@@ -10,8 +10,8 @@ from .names import (
     OP_NAME_FIRSTUPDATE,
     OP_NAME_NEW,
     OP_NAME_UPDATE,
-    get_wallet_name_delta,
     name_expires_in,
+    strip_name_script_bytes,
 )
 
 
@@ -60,14 +60,27 @@ def nmc_hidden_value_for_utxo(utxo, local_height: int, hide_expired: bool = Fals
 
 
 def nmc_adjust_history_delta(adb, tx_hash: str, delta: int, domain) -> int:
-    """Adjust a transaction's history delta to hide the 0.01 NMC locked in name ops."""
+    """Adjust a transaction's history delta to hide the locked value on each name UTXO.
+
+    Uses min(value, NAME_LOCKED_VALUE) per input/output so history balance matches
+    nmc_hidden_value_for_utxo() even if a third party sends a name UTXO with < 0.01 NMC.
+    """
     tx = adb.db.get_transaction(tx_hash)
-    if tx is not None:
-        sent_name, received_name, _ = get_wallet_name_delta(adb, tx, domain)
-        if sent_name:
-            delta += NAME_LOCKED_VALUE
-        if received_name:
-            delta -= NAME_LOCKED_VALUE
+    if tx is None:
+        return delta
+    domain_set = set(domain)
+    for txin in tx.inputs():
+        prev_txid = txin.prevout.txid.hex()
+        prev_tx = adb.db.get_transaction(prev_txid)
+        if prev_tx is None:
+            continue
+        if txin.prevout.out_idx < len(prev_tx.outputs()):
+            prev_out = prev_tx.outputs()[txin.prevout.out_idx]
+            if prev_out.name_op is not None and prev_out.address in domain_set:
+                delta += min(prev_out.value, NAME_LOCKED_VALUE)
+    for txout in tx.outputs():
+        if txout.name_op is not None and txout.address in domain_set:
+            delta -= min(txout.value, NAME_LOCKED_VALUE)
     return delta
 
 
@@ -106,26 +119,72 @@ def validate_nmc_tx_outputs(outputs) -> Optional[dict]:
     return name_op
 
 
+def nmc_finalize_unsigned_tx(tx) -> None:
+    """Enforce Namecoin version 0x7100 and minimum 0.01 NMC lock on name outputs."""
+    from ..util import NotEnoughFunds
+    from .tx_hooks import apply_nmc_tx_version
+
+    if any(o.name_op is not None and o.value < NAME_LOCKED_VALUE for o in tx.outputs()):
+        raise NotEnoughFunds()
+    apply_nmc_tx_version(tx)
+
+
 def is_base_tx_compatible_with_name_op(base_tx, name_op: Optional[dict]) -> bool:
-    """Check whether merging `base_tx` with `name_op` respects Namecoin's 1-name-per-tx rule."""
-    if name_op is None:
-        return True
-    if name_op["op"] in (OP_NAME_NEW, OP_NAME_FIRSTUPDATE):
-        return not any(o.name_op is not None for o in base_tx.outputs())
-    # OP_NAME_UPDATE: disallow merging with registration ops or a different name identifier
-    for o in base_tx.outputs():
-        if o.name_op is None:
-            continue
-        if o.name_op["op"] in (OP_NAME_NEW, OP_NAME_FIRSTUPDATE):
+    """Disallow RBF-batching whenever either transaction involves a Namecoin operation.
+
+    Preventing batching on name transactions protects queued NAME_FIRSTUPDATE
+    triggers from txid mutation and prevents concatenating duplicate name outputs.
+    """
+    if name_op is not None:
+        return False
+    if any(o.name_op is not None for o in base_tx.outputs()):
+        return False
+    return True
+
+
+def nmc_can_rbf_tx(wallet, tx, *, is_dscancel: bool = False) -> bool:
+    """Return False if RBF or dscancel would break a queued name tx or burn a name UTXO."""
+    txid = tx.txid()
+    queued = getattr(wallet.db, 'queued_transactions', None) or {}
+    for item in queued.values():
+        send_when = item.get('sendWhen') if isinstance(item, dict) else None
+        if isinstance(send_when, dict) and txid is not None and send_when.get('txid') == txid:
             return False
-        if o.name_op.get("name") != name_op.get("name"):
+    if is_dscancel:
+        for txin in tx.inputs():
+            if getattr(txin, 'name_op', None) is not None:
+                return False
+            prev_tx = wallet.adb.db.get_transaction(txin.prevout.txid.hex())
+            if prev_tx is not None and txin.prevout.out_idx < len(prev_tx.outputs()):
+                if prev_tx.outputs()[txin.prevout.out_idx].name_op is not None:
+                    return False
+        if any(o.name_op is not None for o in tx.outputs()):
             return False
     return True
+
+
+def nmc_bump_fee_fixed_outputs(wallet, old_outputs, old_change_addrs):
+    """Select fixed outputs for coinchooser RBF bump while strictly preserving name outputs."""
+    from ..wallet import CannotBumpFee
+
+    name_outs = [o for o in old_outputs if o.name_op is not None]
+    if old_change_addrs:
+        fixed = [o for o in old_outputs if o.name_op is not None or not wallet.is_change(o.address)]
+    else:
+        non_name = [o for o in old_outputs if o.name_op is None]
+        if non_name and all(wallet.is_mine(o.address) for o in non_name) and not name_outs:
+            raise CannotBumpFee(_('All outputs are non-change is_mine'))
+        old_not_is_mine = [o for o in non_name if not wallet.is_mine(o.address)]
+        fixed = name_outs + (old_not_is_mine if old_not_is_mine else non_name)
+    return fixed
 
 
 def nmc_sweep_scripthash_matches(scripthash: str, prev_txout) -> bool:
     """Return True if prev_txout matches scripthash directly or after stripping a Namecoin prefix."""
     if scripthash == bitcoin.script_to_scripthash(prev_txout.scriptpubkey):
+        return True
+    stripped = strip_name_script_bytes(prev_txout.scriptpubkey)
+    if stripped != prev_txout.scriptpubkey and scripthash == bitcoin.script_to_scripthash(stripped):
         return True
     addr = prev_txout.address
     if addr is not None and scripthash == bitcoin.address_to_scripthash(addr):
@@ -133,31 +192,31 @@ def nmc_sweep_scripthash_matches(scripthash: str, prev_txout) -> bool:
     return False
 
 
-def nmc_build_sweep_outputs(
-    inputs,
-    *,
-    to_address: str,
-    fee_policy,
-    network,
-    dust_threshold_sat: int,
-):
-    """Build sweep outputs preserving any name UTXO via OP_NAME_UPDATE (PR #397, fixed)."""
-    from ..transaction import PartialTransaction, PartialTxOutput
+def _filter_sweep_inputs_and_name_outputs(inputs, *, to_address: str, network):
+    """Filter out expired name UTXOs and build OP_NAME_UPDATE outputs for active names."""
+    from ..transaction import PartialTxOutput
 
-    total = sum(txin.value_sats() for txin in inputs)
     to_spk = bitcoin.address_to_script(to_address)
-
+    local_height = network.get_local_height() if network else 0
+    valid_inputs = []
     name_outputs: List[PartialTxOutput] = []
     name_value_total = 0
+
     for txin in inputs:
-        if txin.utxo is None:
-            continue
-        prev_out = txin.utxo.outputs()[txin.prevout.out_idx]
-        name_op = prev_out.name_op
+        prev_out = None
+        if txin.utxo is not None and txin.prevout.out_idx < len(txin.utxo.outputs()):
+            prev_out = txin.utxo.outputs()[txin.prevout.out_idx]
+        name_op = prev_out.name_op if prev_out is not None else getattr(txin, 'name_op', None)
         if name_op is None:
+            valid_inputs.append(txin)
             continue
         if "name" in name_op and "value" in name_op:
-            # Create with display value 0 so add_name_op locks exactly NAME_LOCKED_VALUE (0.01 NMC).
+            # Skip expired names (unspendable by Namecoin consensus rules) so currency can still be swept
+            block_height = getattr(txin, 'block_height', None)
+            if block_height and block_height > 0 and local_height > 0:
+                exp = name_expires_in(block_height, local_height)
+                if exp is not None and exp <= 0:
+                    continue
             name_txout = PartialTxOutput(scriptpubkey=to_spk, value=0)
             name_txout.add_name_op({
                 "op": OP_NAME_UPDATE,
@@ -166,6 +225,7 @@ def nmc_build_sweep_outputs(
             })
             name_outputs.append(name_txout)
             name_value_total += name_txout.value
+            valid_inputs.append(txin)
         else:
             raise UserFacingException(
                 _("Cannot sweep a pending NAME_NEW pre-registration output; complete or wait for it first.")
@@ -176,6 +236,41 @@ def nmc_build_sweep_outputs(
             _("Cannot sweep multiple names in a single transaction (Namecoin allows at most 1 name per tx). "
               "Import the private key into a wallet to transfer each name individually.")
         )
+    if not valid_inputs:
+        raise UserFacingException(_("No spendable outputs found on address (expired names cannot be swept)."))
+    return valid_inputs, name_outputs, name_value_total
+
+
+def nmc_prepare_gui_sweep(coins, *, to_address: str, network):
+    """Prepare GUI sweep inputs and outputs while preserving any active name UTXO."""
+    from ..transaction import PartialTxOutput
+
+    valid_coins, name_outputs, _ = _filter_sweep_inputs_and_name_outputs(
+        coins, to_address=to_address, network=network
+    )
+    outputs = list(name_outputs) + [PartialTxOutput.from_address_and_value(to_address, value='!')]
+    return valid_coins, outputs
+
+
+def nmc_build_sweep_outputs(
+    inputs,
+    *,
+    to_address: str,
+    fee_policy,
+    network,
+    dust_threshold_sat: int,
+):
+    """Build sweep outputs preserving any active name UTXO via OP_NAME_UPDATE (PR #397, fixed)."""
+    from ..transaction import PartialTransaction, PartialTxOutput
+
+    valid_inputs, name_outputs, name_value_total = _filter_sweep_inputs_and_name_outputs(
+        inputs, to_address=to_address, network=network
+    )
+    # Mutate caller's inputs list in-place so expired name UTXOs are excluded from the final tx
+    inputs[:] = valid_inputs
+
+    total = sum(txin.value_sats() for txin in inputs)
+    to_spk = bitcoin.address_to_script(to_address)
 
     est_coin_value = max(0, total - name_value_total)
     est_outputs = list(name_outputs) + [PartialTxOutput(scriptpubkey=to_spk, value=est_coin_value)]
@@ -218,6 +313,7 @@ def nmc_create_name_transaction(
     locktime: Optional[int] = None,
     name_input_txids: Sequence[str] = (),
     name_input_identifiers: Sequence[bytes] = (),
+    allow_unconfirmed_name_input: bool = False,
 ):
     """Create (and optionally sign) a Namecoin transaction with explicit name inputs."""
     domain_list = list(domain_addr) if domain_addr is not None else None
@@ -232,6 +328,7 @@ def nmc_create_name_transaction(
         name_coins.extend(
             wallet.get_spendable_coins(
                 domain_list,
+                confirmed_only=False if allow_unconfirmed_name_input else None,
                 include_names=True,
                 only_uno_txids=list(name_input_txids),
             )
@@ -240,6 +337,7 @@ def nmc_create_name_transaction(
         name_coins.extend(
             wallet.get_spendable_coins(
                 domain_list,
+                confirmed_only=False if allow_unconfirmed_name_input else None,
                 include_names=True,
                 only_uno_identifiers=list(name_input_identifiers),
             )

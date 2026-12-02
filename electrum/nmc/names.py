@@ -135,6 +135,25 @@ def get_name_op_from_output_script(_bytes: bytes) -> Optional[dict]:
     return split_name_script(decoded)["name_op"]
 
 
+def strip_name_script_bytes(script: bytes) -> bytes:
+    """Return the underlying address scriptPubKey with any leading Namecoin op stripped."""
+    from ..transaction import MalformedBitcoinScript, script_GetOp
+
+    try:
+        decoded = list(script_GetOp(script))
+    except MalformedBitcoinScript:
+        return script
+    parsed = split_name_script(decoded)
+    name_op = parsed["name_op"]
+    if name_op is None:
+        return script
+    prefix_ops = len(decoded) - len(parsed["address_scriptPubKey"])
+    if prefix_ops <= 0 or prefix_ops > len(decoded):
+        return script
+    cut = decoded[prefix_ops - 1][2]
+    return script[cut:]
+
+
 def name_op_to_script(name_op: Optional[dict]) -> bytes:
     """Serialize a name_op dict into its consensus script prefix (bytes)."""
     if name_op is None:
@@ -193,12 +212,21 @@ def validate_commitment_length(commitment: bytes):
         )
 
 
-def validate_salt_length(salt: bytes):
-    salt_length_requirement = 20
+def validate_salt_length(salt: bytes, *, strict: bool = False):
+    """Validate Namecoin NAME_FIRSTUPDATE salt length.
+
+    Namecoin Core consensus permits 0 <= len(salt) <= 20 (legacy clients often used
+    8-byte salts). Pass strict=True only when enforcing 20-byte salts on new creations.
+    """
     salt_length = len(salt)
-    if salt_length != salt_length_requirement:
+    if strict:
+        if salt_length != 20:
+            raise BitcoinException(
+                f'salt length {salt_length} is not equal to requirement of 20'
+            )
+    elif salt_length > 20:
         raise BitcoinException(
-            f'salt length {salt_length} is not equal to requirement of {salt_length_requirement}'
+            f'salt length {salt_length} exceeds limit of 20'
         )
 
 
@@ -349,8 +377,8 @@ def validate_relative_domain(value: str, /, *, rfc_1034: bool = False, rfc_2782:
         return not re.search(r"\s", value) and re.match(
             rf"^(?:[a-zA-Z0-9{'_' if rfc_2782 else ''}]"
             + r"(?:[a-zA-Z0-9-_]{0,61}[A-Za-z0-9])?\.)"
-            + r"+[A-Za-z0-9][A-Za-z0-9-_]{0,61}"
-            + rf"[A-Za-z]{r'.$' if rfc_1034 else r'$'}",
+            + r"+[A-Za-z0-9](?:[A-Za-z0-9-_]{0,61}[A-Za-z0-9])?"
+            + (r"\.$" if rfc_1034 else r"$"),
             value.encode("idna").decode("utf-8"),
             re.IGNORECASE,
         )
@@ -369,7 +397,7 @@ def validate_domains(domain: str) -> None:
             subdomain = labels[0]
             if len(subdomain) > 63:
                 raise ValueError(f'Subdomain exceeds 63 characters: {subdomain}')
-            if not subdomain.isalnum():
+            if not re.match(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$', subdomain):
                 raise ValueError(f'Subdomain contains invalid characters: {subdomain}')
         else:
             if not validate_relative_domain(domain):
@@ -391,14 +419,14 @@ def validate_DNSSEC(Hash: str, HashType: int, Algorithm: int) -> None:
     try:
         if Hash:
             _validate_base64(Hash)
-        if HashType:
+        if HashType is not None:
             if HashType == 1:
                 raise Exception("Warning: Insecure hash algorithm SHA-1 (HashType 1)")
             elif HashType == 2:
                 pass
             else:
                 raise Exception(f"Warning: Unknown hash algorithm {HashType}")
-        if Algorithm:
+        if Algorithm is not None:
             if Algorithm in (15, 16):
                 pass
             elif Algorithm in (1, 3, 5, 6, 7, 8, 10, 13, 14):
@@ -428,14 +456,14 @@ def validate_SSH(Algorithm: int, FingerprintType: int, Fingerprint: str) -> None
     try:
         if Fingerprint:
             _validate_base64(Fingerprint)
-        if FingerprintType:
+        if FingerprintType is not None:
             if FingerprintType == 1:
                 raise Exception("Warning: Insecure hash algorithm SHA-1 (HashType 1)")
             elif FingerprintType == 2:
                 pass
             else:
                 raise Exception(f"Warning: Unknown hash algorithm {FingerprintType}")
-        if Algorithm:
+        if Algorithm is not None:
             if Algorithm in (4, 6):
                 pass
             elif Algorithm in (1, 2, 3):
@@ -448,17 +476,17 @@ def validate_SSH(Algorithm: int, FingerprintType: int, Fingerprint: str) -> None
 
 def validate_SRV(Priority: int, Weight: int, Port: int, Host: str) -> None:
     try:
-        if Priority:
+        if Priority is not None:
             if Priority < 0:
                 raise Exception("Priority must be a non-negative integer.")
             if Priority > 0xFFFF:
                 raise Exception("Priority must be less than or equal to 65535.")
-        if Weight:
+        if Weight is not None:
             if Weight < 0:
                 raise Exception("Weight must be a non-negative integer.")
             if Weight > 0xFFFF:
                 raise Exception("Weight must be less than or equal to 65535.")
-        if Port:
+        if Port is not None:
             if Port < 0:
                 raise Exception("Port must be a non-negative integer.")
             if Port >= 0x10000:

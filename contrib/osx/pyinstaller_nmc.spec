@@ -65,6 +65,7 @@ datas = [
     (f"{PROJECT_ROOT}/{PYPKG}/nmc/chains", f"{PYPKG}/nmc/chains"),
     (f"{PROJECT_ROOT}/{PYPKG}/nmc/icons", f"{PYPKG}/nmc/icons"),
     (f"{PROJECT_ROOT}/{PYPKG}/nmc/tld_list.json", f"{PYPKG}/nmc"),
+    (f"{PROJECT_ROOT}/{PYPKG}/nmc/bip39_wallet_formats.json", f"{PYPKG}/nmc"),
     (f"{PROJECT_ROOT}/{PYPKG}/plugins", f"{PYPKG}/plugins"),
     (f"{PROJECT_ROOT}/{PYPKG}/gui/icons", f"{PYPKG}/gui/icons"),
     (f"{PROJECT_ROOT}/{PYPKG}/gui/fonts", f"{PYPKG}/gui/fonts"),

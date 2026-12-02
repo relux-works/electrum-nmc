@@ -111,8 +111,10 @@ class ExchangeBase(Logger):
 
     def get_cached_spot_quote(self, ccy: str) -> Decimal:
         """Returns the cached exchange rate as a Decimal"""
-        if ccy == 'BTC':
+        # --- NMC-HOOK: nmc_spot_identity ---
+        if ccy == 'NMC':
             return Decimal(1)
+        # --- END NMC-HOOK ---
         rate = self._quotes.get(ccy)
         if rate is None or rate.is_nan():
             return Decimal('NaN')

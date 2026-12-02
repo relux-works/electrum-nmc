@@ -472,6 +472,10 @@ class Daemon(Logger):
         assert not self.config.NETWORK_OFFLINE
         assert self.network
         self.network.start(jobs=[self.fx.run])
+        # --- NMC-HOOK: daemon_queued_tx_callback ---
+        from .nmc.network_hooks import nmc_register_daemon_callbacks
+        nmc_register_daemon_callbacks(self)
+        # --- END NMC-HOOK ---
         # prepare lightning functionality, also load channel db early
         if self.config.LIGHTNING_USE_GOSSIP:
             self.network.start_gossip()

@@ -17,8 +17,10 @@ if TYPE_CHECKING:
 FEE_ETA_TARGETS = [1008, 144, 25, 10, 5, 2, 1]
 FEE_DEPTH_TARGETS = [10_000_000, 5_000_000, 2_000_000, 1_000_000,
                      800_000, 600_000, 400_000, 250_000, 100_000]
-FEERATE_STATIC_VALUES = [1000, 2000, 5000, 10000, 20000, 30000,
-                         50000, 70000, 100000, 150000, 200000, 300000]
+# --- NMC-HOOK: nmc_static_feerates ---
+FEERATE_STATIC_VALUES = [100000, 120000, 150000, 200000, 300000,
+                         500000, 700000, 1000000, 1500000]
+# --- END NMC-HOOK ---
 
 # satoshi per kbyte
 FEERATE_MAX_DYNAMIC = 1500000
@@ -112,7 +114,9 @@ class FeePolicy(Logger):
         elif self.method == FeeMethod.ETA:
             self.value = 2 # 2 blocks
         elif self.method == FeeMethod.FEERATE:
-            self.value = 5000 # sats per vkb
+            # --- NMC-HOOK: nmc_default_feerate ---
+            self.value = 150000  # swartz per vkb (>= Namecoin min relay fee)
+            # --- END NMC-HOOK ---
         else:
             self.value = 10 # sats
 

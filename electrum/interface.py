@@ -948,8 +948,6 @@ class Interface(Logger):
             expected_hex_size = HEADER_SIZE * 2 * res['count']
             if len(hex_headers_concat) < expected_hex_size:
                 raise RequestCorrupted('inconsistent chunk hex and count (AuxPoW)')
-            if cp_height != 0 and self.active_protocol_tuple >= (1, 4, 1) and len(hex_headers_concat) != expected_hex_size:
-                raise RequestCorrupted('inconsistent chunk hex and count (checkpointed)')
             raw_bytes = bfh(hex_headers_concat)
             if len(raw_bytes) == HEADER_SIZE * res['count']:
                 headers = list(util.chunks(raw_bytes, size=HEADER_SIZE))

@@ -440,7 +440,9 @@ class Blockchain(Logger):
     @with_lock
     def save_chunk(self, index: int, chunk: bytes):
         assert index >= 0, index
-        chunk_within_checkpoint_region = index < len(self.checkpoints)
+        # --- NMC-HOOK: auxpow_save_chunk_cp ---
+        chunk_within_checkpoint_region = (index + 1) * CHUNK_SIZE - 1 <= constants.net.max_checkpoint()
+        # --- END NMC-HOOK ---
         # chunks in checkpoint region are the responsibility of the 'main chain'
         if chunk_within_checkpoint_region and self.parent is not None:
             main_chain = self.bc_mgr.get_best_chain()

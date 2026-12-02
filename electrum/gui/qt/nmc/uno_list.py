@@ -250,6 +250,13 @@ class UNOList(MyTreeView):
         selected = self.selected_in_column(self.Columns.NAME)
         if not selected:
             return
+        password = None
+        if self.wallet.has_password():
+            password = self.main_window.password_dialog(
+                _("Enter your password to renew the selected name(s):")
+            )
+            if password is None:
+                return
         name_update = self.main_window.console.namespace.get('name_update')
         broadcast = self.main_window.console.namespace.get('broadcast')
         addtransaction = self.main_window.console.namespace.get('addtransaction')
@@ -259,7 +266,12 @@ class UNOList(MyTreeView):
             if identifier is None:
                 continue
             try:
-                tx = name_update(identifier.hex(), name_encoding='hex', wallet=self.wallet)
+                tx = name_update(
+                    identifier.hex(),
+                    name_encoding='hex',
+                    password=password,
+                    wallet=self.wallet,
+                )
             except NameUpdatedTooRecentlyError:
                 continue
             except (NotEnoughFunds, NoDynamicFeeEstimates) as e:
@@ -271,6 +283,9 @@ class UNOList(MyTreeView):
             except BaseException as e:
                 traceback.print_exc(file=sys.stdout)
                 self.main_window.show_message(str(e))
+                return
+
+            if not tx:
                 return
 
             try:

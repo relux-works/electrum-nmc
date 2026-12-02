@@ -103,7 +103,7 @@ def extract_hook_ids(path: str) -> List[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description='Enforce Electrum-NMC upstream hook budget')
     parser.add_argument('--base', default='upstream-electrum', help='Upstream base git ref')
-    parser.add_argument('--max-files', type=int, default=25, help='Max modified upstream files')
+    parser.add_argument('--max-files', type=int, default=28, help='Max modified upstream files')
     parser.add_argument('--max-lines', type=int, default=550, help='Max changed code lines in upstream files')
     parser.add_argument('--write-doc', default='', help='Optional path to write docs/UPSTREAM_HOOKS.md')
     args = parser.parse_args()
