@@ -276,6 +276,54 @@ def split_raw_headers(data: bytes, start_height: int, expected_count: int) -> Li
     return headers
 
 
+def decode_protocol16_headers(
+    hex_headers_list: List[str],
+    start_height: int,
+    expected_count: int,
+    cp_height: int,
+) -> List[bytes]:
+    """Decode protocol 1.6 `headers` list, tolerating upstream ElectrumX 2.0.1 AuxPoW slicing bug.
+
+    Upstream spesmilo/electrumx 2.0.1's `block_headers_array` slices `read_headers(start_height, count)`
+    using `header_offset(0..k)` instead of `header_len(start_height + i)`. For `cp_height == 0`,
+    re-joining the items recovers the exact concatenated AuxPoW bytes so `split_raw_headers` can
+    slice them safely on AuxPoW header boundaries.
+    """
+    from ..interface import RequestCorrupted, assert_hex_str
+
+    for item in hex_headers_list:
+        assert_hex_str(item)
+
+    if cp_height != 0:
+        if len(hex_headers_list) != expected_count:
+            raise RequestCorrupted(f"{len(hex_headers_list)=} != {expected_count=}")
+        raw_headers = []
+        for item in hex_headers_list:
+            if len(item) != HEADER_SIZE * 2:
+                raise RequestCorrupted(f"invalid checkpointed header size. got {len(item)//2}, expected {HEADER_SIZE}")
+            raw_headers.append(bfh(item))
+        return raw_headers
+
+    if len(hex_headers_list) == expected_count:
+        raw_headers = [bfh(item) for item in hex_headers_list]
+        if all(len(raw) >= HEADER_SIZE for raw in raw_headers):
+            # Verify each item ends on an exact header boundary (catches mis-sliced same-count arrays)
+            boundaries_ok = True
+            for idx, raw in enumerate(raw_headers):
+                try:
+                    deserialize_full_header(raw, start_height + idx)
+                except Exception:
+                    boundaries_ok = False
+                    break
+            if boundaries_ok:
+                return raw_headers
+
+    joined = b"".join(bfh(item) for item in hex_headers_list)
+    if len(joined) < HEADER_SIZE * expected_count:
+        raise RequestCorrupted(f"protocol 1.6 headers too short: {len(joined)} bytes for {expected_count} headers")
+    return split_raw_headers(joined, start_height, expected_count)
+
+
 def hash_parent_header(header: dict) -> str:
     """Return the PoW hash for a Namecoin header (parent block hash if AuxPoW is active)."""
     from .. import blockchain

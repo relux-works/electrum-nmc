@@ -2,7 +2,7 @@
 
 Base upstream Electrum ref: `upstream-electrum` (`spesmilo/electrum 4.8.4`).
 
-- **Isolated overlay files** (`electrum/nmc/`, `electrum/gui/qt/nmc/`, `tests/`, `infra/`, `scripts/`, `docs/`, `.github/`, `contrib/osx/`): **50**
+- **Isolated overlay files** (`electrum/nmc/`, `electrum/gui/qt/nmc/`, `tests/`, `infra/`, `scripts/`, `docs/`, `.github/`, `contrib/osx/`): **66**
 - **Modified upstream files:** **22** (CI budget ≤ 25)
 - **Changed upstream code lines (excluding hook markers):** **+338 / -117 (455 lines)** (CI budget ≤ 550)
 

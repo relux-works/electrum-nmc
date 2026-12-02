@@ -160,3 +160,20 @@ class TestAuxPoW(ElectrumTestCase):
         self.assertEqual(parts, [h1, h2])
         pure_parts = auxpow.split_raw_headers(h1[:80] + h2[:80], start_height=max_cp - 1, expected_count=2)
         self.assertEqual(pure_parts, [h1[:80], h2[:80]])
+
+    def test_decode_protocol16_headers_mis_sliced_auxpow(self):
+        """Protocol 1.6 decoder recovers from spesmilo/electrumx 2.0.1 mis-sliced AuxPoW arrays."""
+        h1 = bytes.fromhex(namecoin_header_19414)
+        h2 = bytes.fromhex(namecoin_header_37174)
+        raw = h1 + h2
+        # Clean array fast-path
+        clean = auxpow.decode_protocol16_headers([h1.hex(), h2.hex()], start_height=850000, expected_count=2, cp_height=0)
+        self.assertEqual(clean, [h1, h2])
+        # Mis-sliced into wrong count (80-byte chunks as produced by unpatched electrumx 2.0.1)
+        mis_sliced_many = [raw[i:i + 80].hex() for i in range(0, len(raw), 80)]
+        recovered = auxpow.decode_protocol16_headers(mis_sliced_many, start_height=850000, expected_count=2, cp_height=0)
+        self.assertEqual(recovered, [h1, h2])
+        # Mis-sliced into SAME count (2 items with shifted boundary)
+        mis_sliced_same = [raw[:80].hex(), raw[80:].hex()]
+        recovered_same = auxpow.decode_protocol16_headers(mis_sliced_same, start_height=850000, expected_count=2, cp_height=0)
+        self.assertEqual(recovered_same, [h1, h2])

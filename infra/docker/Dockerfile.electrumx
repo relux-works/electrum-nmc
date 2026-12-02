@@ -15,6 +15,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip install --no-cache-dir \
     "git+${ELECTRUMX_REPO}@${ELECTRUMX_REF}#egg=e-x[leveldb,orjson]"
 
+# Fix upstream spesmilo/electrumx 2.0.1 bug in protocol 1.6 block_headers_array:
+# dynamic AuxPoW headers must be sliced with self.db.header_len(start_height + i),
+# not self.db.header_offset(0..k) which breaks whenever start_height > 0.
+RUN python3 - <<'PY'
+import inspect, pathlib
+from electrumx.server import session
+
+path = pathlib.Path(inspect.getfile(session))
+src = path.read_text(encoding="utf-8")
+old = """        cursor = 0
+        height = 0
+        while cursor < len(headers):
+            next_cursor = self.db.header_offset(height + 1)
+            header = headers[cursor:next_cursor]
+            result['headers'].append(header.hex())
+            cursor = next_cursor
+            height += 1"""
+new = """        cursor = 0
+        for height in range(start_height, start_height + count):
+            next_cursor = cursor + self.db.header_len(height)
+            header = headers[cursor:next_cursor]
+            result['headers'].append(header.hex())
+            cursor = next_cursor"""
+if old in src:
+    path.write_text(src.replace(old, new, 1), encoding="utf-8")
+    print(f"Patched AuxPoW protocol 1.6 block_headers_array in {path}")
+else:
+    print(f"Upstream block_headers_array already changed in {path}; skipping patch")
+PY
+
 COPY electrumx-entrypoint.sh /usr/local/bin/electrumx-entrypoint.sh
 RUN chmod +x /usr/local/bin/electrumx-entrypoint.sh
 

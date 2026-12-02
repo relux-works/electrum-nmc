@@ -938,15 +938,10 @@ class Interface(Logger):
         if self.active_protocol_tuple >= (1, 6):
             hex_headers_list = assert_dict_contains_field(res, field_name='headers')
             assert_list_or_tuple(hex_headers_list)
-            for item in hex_headers_list:
-                assert_hex_str(item)
-                if len(item) < HEADER_SIZE * 2:
-                    raise RequestCorrupted(f"invalid header size. got {len(item)//2}, expected >= {HEADER_SIZE}")
-                if cp_height != 0 and len(item) != HEADER_SIZE * 2:
-                    raise RequestCorrupted(f"invalid checkpointed header size. got {len(item)//2}, expected {HEADER_SIZE}")
-            if len(hex_headers_list) != res['count']:
-                raise RequestCorrupted(f"{len(hex_headers_list)=} != {res['count']=}")
-            headers = [bfh(hex_header) for hex_header in hex_headers_list]
+            from .nmc import auxpow as _nmc_auxpow
+            headers = _nmc_auxpow.decode_protocol16_headers(
+                hex_headers_list, start_height, res['count'], cp_height
+            )
         else:  # proto 1.4.x
             hex_headers_concat = assert_dict_contains_field(res, field_name='hex')
             assert_hex_str(hex_headers_concat)
