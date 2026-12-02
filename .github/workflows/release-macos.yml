@@ -17,7 +17,7 @@ permissions:
 jobs:
   build-sign-notarize-macos:
     name: Build, Sign & Notarize macOS (arm64)
-    runs-on: macos-latest
+    runs-on: macos-15
     permissions:
       contents: write
       id-token: write
