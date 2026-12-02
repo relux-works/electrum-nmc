@@ -26,7 +26,7 @@ Unlike legacy Electrum-NMC forks that diverged by thousands of tangled commits, 
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-pip install -r contrib/requirements/requirements.txt PyQt6 cbor2
+pip install -r contrib/requirements/requirements.txt -r contrib/requirements/requirements-binaries.txt cbor2
 ./run_electrum
 ```
 
