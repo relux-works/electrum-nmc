@@ -26,8 +26,11 @@ FEERATE_WARNING_HIGH_FEE = 600000
 FEERATE_FALLBACK_STATIC_FEE = 150000
 FEERATE_REGTEST_STATIC_FEE = FEERATE_FALLBACK_STATIC_FEE  # hardcoded fee used on regtest
 FEERATE_MIN_RELAY = 100
-FEERATE_DEFAULT_RELAY = 1000  # conservative "min relay fee"
-FEERATE_MAX_RELAY = 50000
+# --- NMC-HOOK: nmc_relay_feerates ---
+# Namecoin Core DEFAULT_MIN_RELAY_TX_FEE is COIN/1000 = 100,000 swartz/kvByte (100 swartz/vByte).
+FEERATE_DEFAULT_RELAY = 100000
+FEERATE_MAX_RELAY = 200000
+# --- END NMC-HOOK ---
 assert FEERATE_MIN_RELAY <= FEERATE_DEFAULT_RELAY <= FEERATE_MAX_RELAY
 
 # warn user if fee/amount for on-chain tx is higher than this

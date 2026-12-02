@@ -101,13 +101,13 @@ done
 [ "${BAL}" = "10" ] || [ "${BAL}" = "10.0" ] || { echo "Expected 10 NMC balance, got ${BAL}"; exit 1; }
 
 echo "[regtest] 4. Testing name_new -> 12 blocks -> name_firstupdate -> 12 blocks -> name_show..."
-NEW_JSON="$(elx -w "${WALLET_PATH}" name_new --identifier d/regtest-e2e --feerate 10)"
+NEW_JSON="$(elx -w "${WALLET_PATH}" name_new --identifier d/regtest-e2e --feerate 120)"
 NEW_TX="$(echo "${NEW_JSON}" | "${PYTHON_BIN}" -c "import json,sys; print(json.load(sys.stdin)['tx'])")"
 NEW_TXID="$(elx broadcast "${NEW_TX}")"
 echo "[regtest] Broadcast name_new txid=${NEW_TXID}"
 mine_and_sync 12
 
-FU_TX="$(elx -w "${WALLET_PATH}" name_firstupdate d/regtest-e2e --value '{"ip":"127.0.0.1"}' --feerate 10)"
+FU_TX="$(elx -w "${WALLET_PATH}" name_firstupdate d/regtest-e2e --value '{"ip":"127.0.0.1"}' --feerate 120)"
 FU_TXID="$(elx broadcast "${FU_TX}")"
 echo "[regtest] Broadcast name_firstupdate txid=${FU_TXID}"
 mine_and_sync 12
@@ -120,7 +120,7 @@ LIST1="$(elx -w "${WALLET_PATH}" name_list)"
 echo "${LIST1}" | "${PYTHON_BIN}" -c "import json,sys; lst=json.load(sys.stdin); assert any(x['name']=='d/regtest-e2e' for x in lst), lst"
 
 echo "[regtest] 5. Testing name_update & name_history..."
-UPD_TX="$(elx -w "${WALLET_PATH}" name_update d/regtest-e2e --value '{"ip":"10.0.0.1"}' --feerate 10)"
+UPD_TX="$(elx -w "${WALLET_PATH}" name_update d/regtest-e2e --value '{"ip":"10.0.0.1"}' --feerate 120)"
 UPD_TXID="$(elx broadcast "${UPD_TX}")"
 echo "[regtest] Broadcast name_update txid=${UPD_TXID}"
 mine_and_sync 12
@@ -132,14 +132,14 @@ HIST="$(elx -w "${WALLET_PATH}" name_history d/regtest-e2e)"
 echo "${HIST}" | "${PYTHON_BIN}" -c "import json,sys; h=json.load(sys.stdin); assert len(h)==2 and h[0]['op']=='name_firstupdate' and h[1]['op']=='name_update', h"
 
 echo "[regtest] 6. Testing spend-max (!) safety: must NEVER burn name UTXO..."
-MAX_TX="$(elx -w "${WALLET_PATH}" payto "${OTHER_ADDR}" '!' --feerate 10)"
+MAX_TX="$(elx -w "${WALLET_PATH}" payto "${OTHER_ADDR}" '!' --feerate 120)"
 elx broadcast "${MAX_TX}" >/dev/null
 mine_and_sync 2
 LIST_AFTER_MAX="$(elx -w "${WALLET_PATH}" name_list)"
 echo "${LIST_AFTER_MAX}" | "${PYTHON_BIN}" -c "import json,sys; lst=json.load(sys.stdin); assert any(x['name']=='d/regtest-e2e' for x in lst), f'Name UTXO was burned! {lst}'"
 
 echo "[regtest] 7. Testing name_autoregister + updatequeuedtransactions..."
-elx -w "${WALLET_PATH}" name_autoregister d/auto-e2e --value '{"ip":"1.1.1.1"}' --feerate 10 >/dev/null
+elx -w "${WALLET_PATH}" name_autoregister d/auto-e2e --value '{"ip":"1.1.1.1"}' --feerate 120 >/dev/null
 mine_and_sync 12
 elx -w "${WALLET_PATH}" updatequeuedtransactions >/dev/null
 mine_and_sync 12
