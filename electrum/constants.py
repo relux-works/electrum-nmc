@@ -275,3 +275,8 @@ assert len(NETS_LIST) == len(set([chain.config_key() for chain in NETS_LIST])), 
 
 # don't import net directly, import the module instead (so that net is singleton)
 net = BitcoinMainnet  # type: Type[AbstractNet]
+
+# --- NMC-HOOK: constants_configure ---
+from .nmc.constants_nmc import configure_namecoin_networks as _nmc_configure_networks
+_nmc_configure_networks(sys.modules[__name__] if 'sys' in globals() else __import__('sys').modules[__name__])
+# --- END NMC-HOOK ---

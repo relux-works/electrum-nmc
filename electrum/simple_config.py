@@ -661,7 +661,9 @@ class SimpleConfig(Logger):
     NETWORK_OFFLINE = ConfigVar('offline', default=False, type_=bool)
     NETWORK_SKIPMERKLECHECK = ConfigVar('skipmerklecheck', default=False, type_=bool)
     NETWORK_SERVERFINGERPRINT = ConfigVar('serverfingerprint', default=None, type_=str)
-    NETWORK_MAX_INCOMING_MSG_SIZE = ConfigVar('network_max_incoming_msg_size', default=8_100_000, type_=int)  # in bytes
+    # --- NMC-HOOK: auxpow_msg_size ---
+    NETWORK_MAX_INCOMING_MSG_SIZE = ConfigVar('network_max_incoming_msg_size', default=20_000_000, type_=int)  # in bytes (AuxPoW chunks)
+    # --- END NMC-HOOK ---
         # ^ the default is chosen so that the largest consensus-valid tx fits in a JSON-RPC message.
         #   (so that if we request a tx from the server, we won't reject the response)
         #   For Bitcoin, that is 4 M weight units, i.e. 4 MB on the p2p wire.
@@ -893,7 +895,9 @@ Warning: setting this to too low will result in lots of payment failures."""),
     )
 
     BLOCK_EXPLORER = ConfigVar(
-        'block_explorer', default='Blockstream.info', type_=str,
+        # --- NMC-HOOK: default_block_explorer ---
+        'block_explorer', default='Cyphrs.com', type_=str,
+        # --- END NMC-HOOK ---
         short_desc=lambda: _('Online Block Explorer'),
         long_desc=lambda: _('Choose which online block explorer to use for functions that open a web browser'),
     )

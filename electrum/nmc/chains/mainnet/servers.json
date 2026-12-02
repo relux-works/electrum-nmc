@@ -1,0 +1,23 @@
+{
+    "electrumx.testls.space": {
+        "pruning": "-",
+        "s": "50002",
+        "version": "1.4.3"
+    },
+    "electrumx2.testls.space": {
+        "pruning": "-",
+        "s": "50002",
+        "t": "50001",
+        "version": "1.6"
+    },
+    "i665jpwsq46zlsdbnj4axgzd3s56uzey5uhotsnxzsknzbn36jaddsid.onion": {
+        "pruning": "-",
+        "s": "50002",
+        "version": "1.4.3"
+    },
+    "6cbn4rskfdr647otej7gpqlmpqcmj723vg2eoeuu7ljbwu6cpdebozyd.onion": {
+        "pruning": "-",
+        "t": "50001",
+        "version": "1.6"
+    }
+}

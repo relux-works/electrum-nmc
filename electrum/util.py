@@ -98,11 +98,13 @@ def all_subclasses(cls) -> Set:
 ca_path = certifi.where()
 
 
-base_units = {'BTC':8, 'mBTC':5, 'bits':2, 'sat':0}
+# --- NMC-HOOK: base_units ---
+base_units = {'NMC': 8, 'mNMC': 5, 'uNMC': 2, 'swartz': 0}
 base_units_inverse = inv_dict(base_units)
-base_units_list = ['BTC', 'mBTC', 'bits', 'sat']  # list(dict) does not guarantee order
+base_units_list = ['NMC', 'mNMC', 'uNMC', 'swartz']  # list(dict) does not guarantee order
 
-DECIMAL_POINT_DEFAULT = 5  # mBTC
+DECIMAL_POINT_DEFAULT = 8  # NMC
+# --- END NMC-HOOK ---
 
 
 class UnknownBaseUnit(Exception): pass
@@ -720,12 +722,14 @@ def user_dir():
         return os.environ["ELECTRUMDIR"]
     elif 'ANDROID_DATA' in os.environ:
         return android_data_dir()
+    # --- NMC-HOOK: user_dir ---
     elif os.name == 'posix':
-        return os.path.join(os.environ["HOME"], ".electrum")
+        return os.path.join(os.environ["HOME"], ".electrum-nmc")
     elif "APPDATA" in os.environ:
-        return os.path.join(os.environ["APPDATA"], "Electrum")
+        return os.path.join(os.environ["APPDATA"], "Electrum-NMC")
     elif "LOCALAPPDATA" in os.environ:
-        return os.path.join(os.environ["LOCALAPPDATA"], "Electrum")
+        return os.path.join(os.environ["LOCALAPPDATA"], "Electrum-NMC")
+    # --- END NMC-HOOK ---
     else:
         #raise Exception("No home directory found in environment variables.")
         return
@@ -1071,14 +1075,13 @@ _block_explorer_default_api_loc = {'tx': 'tx/', 'addr': 'address/'}
 
 
 def block_explorer_info():
+    # --- NMC-HOOK: block_explorers ---
     from . import constants
-    if constants.net.NET_NAME == "testnet":
-        return testnet_block_explorers
-    elif constants.net.NET_NAME == "testnet4":
-        return testnet4_block_explorers
-    elif constants.net.NET_NAME == "signet":
-        return signet_block_explorers
-    return mainnet_block_explorers
+    from .nmc.constants_nmc import NMC_MAINNET_BLOCK_EXPLORERS, NMC_TESTNET_BLOCK_EXPLORERS
+    if constants.net.TESTNET:
+        return NMC_TESTNET_BLOCK_EXPLORERS
+    return NMC_MAINNET_BLOCK_EXPLORERS
+    # --- END NMC-HOOK ---
 
 
 def block_explorer(config: 'SimpleConfig') -> Optional[str]:

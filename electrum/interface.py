@@ -888,10 +888,20 @@ class Interface(Logger):
         # use lower timeout as we usually have network.bhi_lock here
         timeout = self.network.get_network_timeout_seconds(NetworkTimeout.Urgent)
         if raw_header := self._headers_cache.get(height):
-            return blockchain.deserialize_header(raw_header, height)
+            # --- NMC-HOOK: auxpow_get_header_cache ---
+            return blockchain.deserialize_full_header(raw_header, height)
+            # --- END NMC-HOOK ---
         self.logger.info(f'requesting block header {height} in {mode=}')
-        res = await self.session.send_request('blockchain.block.header', [height], timeout=timeout)
-        return blockchain.deserialize_header(bytes.fromhex(res), height)
+        # --- NMC-HOOK: auxpow_get_header_rpc ---
+        cp_height = constants.net.max_checkpoint()
+        if height > cp_height:
+            cp_height = 0
+        params = [height, cp_height] if cp_height != 0 else [height]
+        res = await self.session.send_request('blockchain.block.header', params, timeout=timeout)
+        if isinstance(res, dict):
+            res = res['header']
+        return blockchain.deserialize_full_header(bytes.fromhex(res), height)
+        # --- END NMC-HOOK ---
 
     async def get_block_headers(
         self,
@@ -914,7 +924,12 @@ class Interface(Logger):
             f"requesting block headers: [{start_height}, {start_height+count-1}], {count=}"
             + (f" (in {mode=})" if mode is not None else "")
         )
-        res = await self.session.send_request('blockchain.block.headers', [start_height, count], timeout=timeout)
+        # --- NMC-HOOK: auxpow_get_headers_rpc ---
+        cp_height = constants.net.max_checkpoint()
+        if start_height + count - 1 > cp_height:
+            cp_height = 0
+        params = [start_height, count, cp_height] if cp_height != 0 else [start_height, count]
+        res = await self.session.send_request('blockchain.block.headers', params, timeout=timeout)
         # check response
         assert_dict_contains_field(res, field_name='count')
         assert_dict_contains_field(res, field_name='max')
@@ -925,17 +940,28 @@ class Interface(Logger):
             assert_list_or_tuple(hex_headers_list)
             for item in hex_headers_list:
                 assert_hex_str(item)
-                if len(item) != HEADER_SIZE * 2:
-                    raise RequestCorrupted(f"invalid header size. got {len(item)//2}, expected {HEADER_SIZE}")
+                if len(item) < HEADER_SIZE * 2:
+                    raise RequestCorrupted(f"invalid header size. got {len(item)//2}, expected >= {HEADER_SIZE}")
+                if cp_height != 0 and len(item) != HEADER_SIZE * 2:
+                    raise RequestCorrupted(f"invalid checkpointed header size. got {len(item)//2}, expected {HEADER_SIZE}")
             if len(hex_headers_list) != res['count']:
                 raise RequestCorrupted(f"{len(hex_headers_list)=} != {res['count']=}")
-            headers = list(bfh(hex_header) for hex_header in hex_headers_list)
-        else: # proto 1.4
+            headers = [bfh(hex_header) for hex_header in hex_headers_list]
+        else:  # proto 1.4.x
             hex_headers_concat = assert_dict_contains_field(res, field_name='hex')
             assert_hex_str(hex_headers_concat)
-            if len(hex_headers_concat) != HEADER_SIZE * 2 * res['count']:
-                raise RequestCorrupted('inconsistent chunk hex and count')
-            headers = list(util.chunks(bfh(hex_headers_concat), size=HEADER_SIZE))
+            expected_hex_size = HEADER_SIZE * 2 * res['count']
+            if len(hex_headers_concat) < expected_hex_size:
+                raise RequestCorrupted('inconsistent chunk hex and count (AuxPoW)')
+            if cp_height != 0 and self.active_protocol_tuple >= (1, 4, 1) and len(hex_headers_concat) != expected_hex_size:
+                raise RequestCorrupted('inconsistent chunk hex and count (checkpointed)')
+            raw_bytes = bfh(hex_headers_concat)
+            if len(raw_bytes) == HEADER_SIZE * res['count']:
+                headers = list(util.chunks(raw_bytes, size=HEADER_SIZE))
+            else:
+                from .nmc import auxpow as _nmc_auxpow
+                headers = _nmc_auxpow.split_raw_headers(raw_bytes, start_height, res['count'])
+        # --- END NMC-HOOK ---
         # we never request more than MAX_NUM_HEADERS_IN_REQUEST headers, but we enforce those fit in a single response
         if res['max'] < MAX_NUM_HEADERS_PER_REQUEST:
             raise RequestCorrupted(f"server uses too low 'max' count for block.headers: {res['max']} < {MAX_NUM_HEADERS_PER_REQUEST}")
@@ -1154,7 +1180,9 @@ class Interface(Logger):
             header_hex = assert_dict_contains_field(resp_header, field_name='hex')
             header_bytes = bfh(header_hex)
             assert len(resp_header) == 2, f"resp_header contains redundant fields. got {resp_header.keys()}"
-            header_dict = blockchain.deserialize_header(header_bytes, height)
+            # --- NMC-HOOK: auxpow_tip_header ---
+            header_dict = blockchain.deserialize_full_header(header_bytes, height)
+            # --- END NMC-HOOK ---
             # process header
             self.tip_header = header_dict  # TODO assert it got changed to something different?
             self.tip = height
@@ -1375,7 +1403,9 @@ class Interface(Logger):
 
     @classmethod
     def client_name(cls) -> str:
-        return f'electrum/{version.ELECTRUM_VERSION}'
+        # --- NMC-HOOK: client_name ---
+        return f'electrum-nmc/{version.ELECTRUM_VERSION}'
+        # --- END NMC-HOOK ---
 
     def is_tor(self):
         return self.host.endswith('.onion')

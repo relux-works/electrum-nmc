@@ -63,7 +63,7 @@ def serialize_header(header_dict: dict) -> bytes:
     return s
 
 
-def deserialize_header(s: bytes, height: int) -> dict:
+def deserialize_pure_header(s: bytes, height: int) -> dict:
     if not s:
         raise InvalidHeader('Invalid header: {}'.format(s))
     if len(s) != HEADER_SIZE:
@@ -79,6 +79,13 @@ def deserialize_header(s: bytes, height: int) -> dict:
     return h
 
 
+# --- NMC-HOOK: auxpow_header_hooks ---
+from .nmc import auxpow as _nmc_auxpow
+deserialize_header = deserialize_pure_header
+deserialize_full_header = _nmc_auxpow.deserialize_full_header
+# --- END NMC-HOOK ---
+
+
 def hash_header(header: Optional[dict]) -> str:
     if header is None:
         return '0' * 64
@@ -92,7 +99,9 @@ def hash_raw_header(header: bytes) -> str:
     return hash_encode(sha256d(header))
 
 
-pow_hash_header = hash_header
+# --- NMC-HOOK: auxpow_pow_hash ---
+pow_hash_header = _nmc_auxpow.hash_parent_header
+# --- END NMC-HOOK ---
 
 
 # block hash -> chain work; up to and including that block
@@ -136,7 +145,9 @@ class BlockchainManager(Logger):
         # consistency checks
         if best_chain.height() > constants.net.max_checkpoint():
             header_after_cp = best_chain.read_header(constants.net.max_checkpoint()+1)
-            if not header_after_cp or not best_chain.can_connect(header_after_cp, check_height=False):
+            # --- NMC-HOOK: auxpow_disk_check ---
+            if not header_after_cp or not best_chain.can_connect(header_after_cp, check_height=False, skip_auxpow=True):
+            # --- END NMC-HOOK ---
                 self.logger.warning("[blockchain] deleting best chain. cannot connect header after last cp to last cp.")
                 best_chain.path().unlink()
                 best_chain.update_size()
@@ -177,7 +188,9 @@ class BlockchainManager(Logger):
         if first_hash != hash_header(h):
             self._delete_chain(filename, "incorrect first hash for chain")
             return
-        if not b.parent.can_connect(h, check_height=False):
+        # --- NMC-HOOK: auxpow_fork_disk_check ---
+        if not b.parent.can_connect(h, check_height=False, skip_auxpow=True):
+        # --- END NMC-HOOK ---
             self._delete_chain(filename, "cannot connect chain to parent")
             return
         chain_id = b.get_id()
@@ -192,7 +205,10 @@ class BlockchainManager(Logger):
     def _init_headers_file_for_best_chain(self):
         b = self.get_best_chain()
         filename = b.path()
-        length = HEADER_SIZE * len(constants.net.CHECKPOINTS) * CHUNK_SIZE
+        # --- NMC-HOOK: auxpow_init_headers_len ---
+        max_cp = constants.net.max_checkpoint()
+        length = HEADER_SIZE * (max_cp + 1) if max_cp > 0 else 0
+        # --- END NMC-HOOK ---
         if not filename.exists() or filename.stat().st_size < length:
             with open(filename, 'wb') as f:
                 if length > 0:
@@ -365,7 +381,7 @@ class Blockchain(Logger):
         self._size = os.path.getsize(p)//HEADER_SIZE if p.exists() else 0
 
     @classmethod
-    def verify_header(cls, header: dict, prev_hash: str, target: int, expected_header_hash: str=None) -> None:
+    def verify_header(cls, header: dict, prev_hash: str, target: int, expected_header_hash: str=None, *, skip_auxpow: bool = False) -> None:
         _hash = hash_header(header)
         if expected_header_hash and expected_header_hash != _hash:
             raise InvalidHeader("hash mismatches with expected: {} vs {}".format(expected_header_hash, _hash))
@@ -376,26 +392,39 @@ class Blockchain(Logger):
         bits = cls.target_to_bits(target)
         if bits != header.get('bits'):
             raise InvalidHeader("bits mismatch: %s vs %s" % (bits, header.get('bits')))
-        _pow_hash = pow_hash_header(header)
-        pow_hash_as_num = int.from_bytes(bfh(_pow_hash), byteorder='big')
-        if pow_hash_as_num > target:
-            raise InvalidHeader(f"insufficient proof of work: {pow_hash_as_num} vs target {target}")
+        # --- NMC-HOOK: auxpow_verify_header ---
+        if header.get('block_height', 0) <= constants.net.max_checkpoint():
+            skip_auxpow = True
+        if not skip_auxpow:
+            _pow_hash = pow_hash_header(header)
+            pow_hash_as_num = int.from_bytes(bfh(_pow_hash), byteorder='big')
+            if pow_hash_as_num > target:
+                raise InvalidHeader(f"insufficient proof of work: {pow_hash_as_num} vs target {target}")
+        # --- END NMC-HOOK ---
 
-    def verify_chunk(self, index: int, data: bytes) -> None:
-        num = len(data) // HEADER_SIZE
+    def verify_chunk(self, index: int, data: bytes) -> bytes:
+        # --- NMC-HOOK: auxpow_verify_chunk ---
+        stripped = bytearray()
+        start_position = 0
         start_height = index * CHUNK_SIZE
         prev_hash = self.get_hash(start_height - 1)
         target = self.get_target(index-1)
-        for i in range(num):
+        i = 0
+        while start_position < len(data):
             height = start_height + i
             try:
                 expected_header_hash = self.get_hash(height)
             except MissingHeader:
                 expected_header_hash = None
-            raw_header = data[i*HEADER_SIZE : (i+1)*HEADER_SIZE]
-            header = deserialize_header(raw_header, index*CHUNK_SIZE + i)
+            stripped.extend(data[start_position:start_position + HEADER_SIZE])
+            header, start_position = deserialize_full_header(
+                data, height, expect_trailing_data=True, start_position=start_position
+            )
             self.verify_header(header, prev_hash, target, expected_header_hash)
             prev_hash = hash_header(header)
+            i += 1
+        return bytes(stripped)
+        # --- END NMC-HOOK ---
 
     @with_lock
     def path(self) -> Path:
@@ -599,7 +628,9 @@ class Blockchain(Logger):
             h, t = self.checkpoints[index]
             return t
         # new target
-        first = self.read_header(index * CHUNK_SIZE)
+        # --- NMC-HOOK: nmc_timewarp_target ---
+        first = self.read_header(_nmc_auxpow.nmc_get_target_first_height(index, CHUNK_SIZE))
+        # --- END NMC-HOOK ---
         last = self.read_header((index+1) * CHUNK_SIZE - 1)
         if not first or not last:
             raise MissingHeader()
@@ -686,7 +717,7 @@ class Blockchain(Logger):
         work_in_last_partial_chunk = (height % CHUNK_SIZE + 1) * work_in_single_header
         return running_total + work_in_last_partial_chunk
 
-    def can_connect(self, header: Optional[dict], *, check_height: bool = True) -> bool:
+    def can_connect(self, header: Optional[dict], *, check_height: bool = True, skip_auxpow: bool = False) -> bool:
         if header is None:
             return False
         height = header['block_height']
@@ -705,7 +736,9 @@ class Blockchain(Logger):
         except MissingHeader:
             return False
         try:
-            self.verify_header(header, prev_hash, target)
+            # --- NMC-HOOK: auxpow_can_connect ---
+            self.verify_header(header, prev_hash, target, skip_auxpow=skip_auxpow)
+            # --- END NMC-HOOK ---
         except BaseException as e:
             return False
         return True
@@ -713,7 +746,9 @@ class Blockchain(Logger):
     def connect_chunk(self, idx: int, data: bytes) -> bool:
         assert idx >= 0, idx
         try:
-            self.verify_chunk(idx, data)
+            # --- NMC-HOOK: auxpow_connect_chunk ---
+            data = self.verify_chunk(idx, data)
+            # --- END NMC-HOOK ---
             self.save_chunk(idx, data)
             return True
         except BaseException as e:
@@ -723,7 +758,9 @@ class Blockchain(Logger):
     def get_checkpoints(self):
         # for each chunk, store the hash of the last block and the target after the chunk
         cp = []
-        n = self.height() // CHUNK_SIZE
+        # --- NMC-HOOK: nmc_checkpoint_margin ---
+        n = max(0, (self.height() - constants.net.NAME_EXPIRATION) // CHUNK_SIZE)
+        # --- END NMC-HOOK ---
         for index in range(n):
             h = self.get_hash((index+1) * CHUNK_SIZE -1)
             target = self.get_target(index)
