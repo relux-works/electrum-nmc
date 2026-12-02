@@ -174,6 +174,12 @@ class KeyStore(Logger, ABC):
     def sign_transaction(self, tx: 'PartialTransaction', password) -> None:
         pass
 
+    # --- NMC-HOOK: keystore_name_salt ---
+    def name_salt(self, identifier: bytes, sequence: 'AddressIndexGeneric', password) -> bytes:
+        import os
+        return os.urandom(20)
+    # --- END NMC-HOOK ---
+
     @abstractmethod
     def get_pubkey_derivation(self, pubkey: bytes,
                               txinout: Union['PartialTxInput', 'PartialTxOutput'],
@@ -246,6 +252,13 @@ class Software_KeyStore(KeyStore):
         # Sign
         if keypairs:
             tx.sign(keypairs)
+
+    # --- NMC-HOOK: software_keystore_name_salt ---
+    def name_salt(self, identifier: bytes, sequence: 'AddressIndexGeneric', password) -> bytes:
+        from .nmc.crypto_nmc import hkdf_sha256_32_20
+        privkey, _compressed = self.get_private_key(sequence, password)
+        return hkdf_sha256_32_20(privkey, identifier, b"Namecoin Registration Salt")
+    # --- END NMC-HOOK ---
 
     @abstractmethod
     def update_password(self, old_password, new_password) -> None:

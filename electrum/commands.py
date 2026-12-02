@@ -210,7 +210,24 @@ def command(s):
     return decorator
 
 
-class Commands(Logger):
+# --- NMC-HOOK: commands_mixin ---
+from .nmc.commands_mixin import (
+    NamecoinCommandsMixin,
+    NameNotResolvableError,
+    NameNotFoundError,
+    NameUnconfirmedError,
+    NameExpiredError,
+    NameSemiExpiredError,
+    NameNeverExistedError,
+    NameAlreadyExistsError,
+    NamePreRegistrationNotFound,
+    NamePreRegistrationPendingError,
+    NameUpdatedTooRecentlyError,
+)
+
+
+class Commands(NamecoinCommandsMixin, Logger):
+# --- END NMC-HOOK ---
 
     def __init__(self, *, config: 'SimpleConfig',
                  network: 'Network' = None,

@@ -123,8 +123,11 @@ async def _append_utxos_to_inputs(
         prev_tx_raw = await network.get_transaction(item['tx_hash'])
         prev_tx = Transaction(prev_tx_raw)
         prev_txout = prev_tx.outputs()[item['tx_pos']]
-        if scripthash != bitcoin.script_to_scripthash(prev_txout.scriptpubkey):
+        # --- NMC-HOOK: sweep_scripthash_match ---
+        from .nmc.wallet_hooks import nmc_sweep_scripthash_matches
+        if not nmc_sweep_scripthash_matches(scripthash, prev_txout):
             raise Exception('scripthash mismatch when sweeping')
+        # --- END NMC-HOOK ---
         prevout_str = item['tx_hash'] + ':%d' % item['tx_pos']
         prevout = TxOutpoint.from_str(prevout_str)
         txin = PartialTxInput(prevout=prevout)
@@ -189,16 +192,16 @@ async def sweep(
         tx_version=None
 ) -> PartialTransaction:
     inputs, keypairs = await sweep_preparations(privkeys, network, imax)
-    total = sum(txin.value_sats() for txin in inputs)
-    outputs = [PartialTxOutput(scriptpubkey=bitcoin.address_to_script(to_address), value=total)]
-    tx = PartialTransaction.from_io(inputs, outputs)
-    fee = fee_policy.estimate_fee(tx.estimated_size(), network=network)
-    if total - fee < 0:
-        raise Exception(_('Not enough funds on address.') + '\nTotal: %d satoshis\nFee: %d' % (total, fee))
-    if total - fee < dust_threshold(network):
-        raise Exception(_('Not enough funds on address.') +
-                        '\nTotal: %d satoshis\nFee: %d\nDust Threshold: %d' % (total, fee, dust_threshold(network)))
-    outputs = [PartialTxOutput(scriptpubkey=bitcoin.address_to_script(to_address), value=total - fee)]
+    # --- NMC-HOOK: sweep_preserve_names ---
+    from .nmc.wallet_hooks import nmc_build_sweep_outputs
+    outputs = nmc_build_sweep_outputs(
+        inputs,
+        to_address=to_address,
+        fee_policy=fee_policy,
+        network=network,
+        dust_threshold_sat=dust_threshold(network),
+    )
+    # --- END NMC-HOOK ---
     if locktime is None:
         locktime = get_locktime_for_new_transaction(network)
     tx = PartialTransaction.from_io(inputs, outputs, locktime=locktime, version=tx_version)
@@ -965,7 +968,9 @@ class Abstract_Wallet(ABC, Logger, EventListener):
                     num_input_ismine += 1
                     is_relevant = True
                     assert value is not None
-                    v_in_mine += value
+                    # --- NMC-HOOK: wallet_delta_display_in ---
+                    v_in_mine += self.adb.get_txin_value(txin, address=addr, display=True)
+                    # --- END NMC-HOOK ---
                 if value is None:
                     v_in = None
                 elif v_in is not None:
@@ -973,7 +978,9 @@ class Abstract_Wallet(ABC, Logger, EventListener):
             for txout in tx.outputs():
                 v_out += txout.value
                 if self.is_mine(txout.address) or self.is_accounting_address(txout.address):
-                    v_out_mine += txout.value
+                    # --- NMC-HOOK: wallet_delta_display_out ---
+                    v_out_mine += txout.value_display
+                    # --- END NMC-HOOK ---
                     is_relevant = True
         delta = v_out_mine - v_in_mine
         if v_in is not None:
@@ -1167,8 +1174,10 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         oc_balance = sum([coin.value_sats() for coin in spendable_coins]) - anchor_reserve
         return max(0, oc_balance)
 
-    def get_addr_balance(self, address) -> tuple[int, int, int]:
-        return self.adb.get_balance([address])
+    # --- NMC-HOOK: get_addr_balance_kwargs ---
+    def get_addr_balance(self, address, **kwargs) -> tuple[int, int, int]:
+        return self.adb.get_balance([address], **kwargs)
+    # --- END NMC-HOOK ---
 
     def get_utxos(
             self,
@@ -1179,12 +1188,16 @@ class Abstract_Wallet(ABC, Logger, EventListener):
             domain = self.get_addresses()
         return self.adb.get_utxos(domain=domain, **kwargs)
 
+    # --- NMC-HOOK: spendable_coins_protect_names ---
     def get_spendable_coins(
             self,
             domain: Optional[Iterable[str]] = None,
             *,
             nonlocal_only: bool = False,
             confirmed_only: bool = None,
+            include_names: bool = False,
+            only_uno_txids=None,
+            only_uno_identifiers=None,
     ) -> Sequence[PartialTxInput]:
         with self._freeze_lock:
             frozen_addresses = self._frozen_addresses.copy()
@@ -1196,9 +1209,13 @@ class Abstract_Wallet(ABC, Logger, EventListener):
             mature_only=True,
             confirmed_funding_only=confirmed_only,
             nonlocal_only=nonlocal_only,
+            include_names=include_names,
+            only_uno_txids=only_uno_txids,
+            only_uno_identifiers=only_uno_identifiers,
         )
         utxos = [utxo for utxo in utxos if not self.is_frozen_coin(utxo)]
         return utxos
+    # --- END NMC-HOOK ---
 
     @abstractmethod
     def get_receiving_addresses(self, *, slice_start=None, slice_stop=None) -> Sequence[str]:
@@ -1773,6 +1790,12 @@ class Abstract_Wallet(ABC, Logger, EventListener):
             return label
         labels = []
         tx = self.db.get_transaction(tx_hash)
+        # --- NMC-HOOK: default_name_tx_label ---
+        if tx:
+            from .nmc.names import get_default_name_tx_label
+            if name_label := get_default_name_tx_label(self, tx):
+                return name_label
+        # --- END NMC-HOOK ---
         if tx:
             for txin in tx.inputs():
                 outpoint = txin.prevout.to_str()
@@ -1937,6 +1960,14 @@ class Abstract_Wallet(ABC, Logger, EventListener):
                 change_addrs = [preferred_change_addr]
         elif self.use_change:
             change_addrs = self._get_change_addresses_we_can_use_now(allow_reuse=allow_reusing_used_change_addrs)
+            # --- NMC-HOOK: avoid_queued_change_reuse ---
+            from .nmc.wallet_hooks import get_queued_tx_addresses
+            queued_addrs = get_queued_tx_addresses(self.db)
+            if queued_addrs:
+                fresh = [a for a in change_addrs if a not in queued_addrs]
+                if fresh:
+                    change_addrs = fresh
+            # --- END NMC-HOOK ---
         for addr in change_addrs:
             assert is_address(addr), f"not valid bitcoin address: {addr}"
             # note that change addresses are not necessarily ismine
@@ -2073,6 +2104,13 @@ class Abstract_Wallet(ABC, Logger, EventListener):
 
         # prevent side-effect with '!'
         outputs = copy.deepcopy(outputs)
+
+        # --- NMC-HOOK: validate_nmc_outputs_and_base_tx ---
+        from .nmc.wallet_hooks import validate_nmc_tx_outputs, is_base_tx_compatible_with_name_op
+        nmc_name_op = validate_nmc_tx_outputs(outputs)
+        if base_tx and not is_base_tx_compatible_with_name_op(base_tx, nmc_name_op):
+            base_tx = None
+        # --- END NMC-HOOK ---
 
         # check outputs for "max" amount
         i_max = []
@@ -2770,16 +2808,21 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         # - For witness v1, witness_utxo will be enough though (bip-0341 sighash fixes known prior issues).
         # - We cannot include UTXO if the prev tx is not signed yet (chain of unsigned txs).
         address = address or txin.address
-        # add witness_utxo
-        if txin.witness_utxo is None and txin.is_segwit() and address:
-            received, spent = self.adb.get_addr_io(address)
-            item = received.get(txin.prevout.to_str())
-            if item:
-                txin_value = item[2]
-                txin.witness_utxo = TxOutput.from_address_and_value(address, txin_value)
         # add utxo
         if txin.utxo is None:
             txin.utxo = self.db.get_transaction(txin.prevout.txid.hex())
+        # add witness_utxo
+        if txin.witness_utxo is None and txin.is_segwit() and address:
+            # --- NMC-HOOK: segwit_name_witness_utxo ---
+            if txin.utxo is not None and txin.prevout.out_idx < len(txin.utxo.outputs()):
+                txin.witness_utxo = txin.utxo.outputs()[txin.prevout.out_idx]
+            else:
+                received, spent = self.adb.get_addr_io(address)
+                item = received.get(txin.prevout.to_str())
+                if item:
+                    txin_value = item[2]
+                    txin.witness_utxo = TxOutput.from_address_and_value(address, txin_value)
+            # --- END NMC-HOOK ---
         # Maybe remove witness_utxo. witness_utxo should not be present for non-segwit inputs.
         # If it is present, it might be because another electrum instance added it when sharing the psbt via QR code.
         # If we have the full utxo available, we can remove it without loss of information.
@@ -3432,6 +3475,17 @@ class Abstract_Wallet(ABC, Logger, EventListener):
             if addr_index is None:
                 raise UserFacingException(_("Pubkey unrelated to wallet."))
         return self.keystore.decrypt_message(addr_index, message, password)
+
+    # --- NMC-HOOK: wallet_name_salt ---
+    def name_salt(self, identifier: bytes, address: str, password: Optional[str]) -> bytes:
+        if not is_address(address):
+            raise Exception(f"Invalid namecoin address: {address}")
+        if not self.is_watching_only() and self.is_mine(address) and getattr(self, 'keystore', None) is not None:
+            index = self.get_address_index(address)
+            if index is not None:
+                return self.keystore.name_salt(identifier, index, password)
+        return os.urandom(20)
+    # --- END NMC-HOOK ---
 
     @classmethod
     def encrypt_message(cls, *, pubkey: str, message: str) -> str:

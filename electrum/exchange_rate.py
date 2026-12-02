@@ -430,25 +430,20 @@ class Coinbase(ExchangeBase):
 class CoinGecko(ExchangeBase):
 
     async def request_spot_rates(self, ccy):
-        json = await self.get_json('api.coingecko.com', '/api/v3/exchange_rates')
-        return dict([(ccy.upper(), to_decimal(d['value']))
-                     for ccy, d in json['rates'].items() if d.get('value') is not None])
+        # --- NMC-HOOK: coingecko_nmc_spot ---
+        from .nmc.exchange_rate_nmc import coingecko_nmc_spot_rates
+        return await coingecko_nmc_spot_rates(self, ccy)
+        # --- END NMC-HOOK ---
 
     def get_history_ccys(self):
         # CoinGecko seems to have historical data for all ccys it supports
         return CURRENCIES[self.name()]
 
     async def request_history(self, ccy):
-        # ref https://docs.coingecko.com/v3.0.1/reference/coins-id-market-chart
-        num_days = 365
-        # Setting `num_days = "max"` started erroring (around 2024-04) with:
-        # > Your request exceeds the allowed time range. Public API users are limited to querying
-        # > historical data within the past 365 days. Upgrade to a paid plan to enjoy full historical data access
-        history = await self.get_json('api.coingecko.com',
-                                      f"/api/v3/coins/bitcoin/market_chart?vs_currency={ccy}&days={num_days}")
-
-        return dict([(timestamp_to_datetime(h[0]/1000, utc=True).strftime('%Y-%m-%d'), to_decimal(h[1]))
-                     for h in history['prices']])
+        # --- NMC-HOOK: coingecko_nmc_history ---
+        from .nmc.exchange_rate_nmc import coingecko_nmc_history
+        return await coingecko_nmc_history(self, ccy)
+        # --- END NMC-HOOK ---
 
 
 class Bit2C(ExchangeBase):
@@ -575,7 +570,10 @@ def get_exchanges_and_currencies():
     return d
 
 
-CURRENCIES = get_exchanges_and_currencies()
+# --- NMC-HOOK: filter_nmc_exchanges ---
+from .nmc.exchange_rate_nmc import filter_nmc_currencies as _filter_nmc_currencies
+CURRENCIES = _filter_nmc_currencies(get_exchanges_and_currencies())
+# --- END NMC-HOOK ---
 
 
 def get_exchanges_by_ccy(history=True):

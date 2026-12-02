@@ -50,7 +50,9 @@ from .util import (
 from .wallet import Wallet, Abstract_Wallet
 from .storage import WalletStorage
 from .wallet_db import WalletDB, WalletUnfinished
-from .commands import known_commands, Commands
+# --- NMC-HOOK: daemon_import_nmc_err ---
+from .commands import known_commands, Commands, NameNotResolvableError
+# --- END NMC-HOOK ---
 from .simple_config import SimpleConfig
 from .exchange_rate import FxThread
 from .logging import get_logger, Logger
@@ -273,6 +275,13 @@ class AuthenticatedServer(Logger):
                 'code': JsonRPCError.Codes.USERFACING,
                 'message': str(e),
             }
+        # --- NMC-HOOK: rpc_name_not_resolvable ---
+        except NameNotResolvableError as e:
+            response['error'] = {
+                'code': -4,
+                'message': str(e),
+            }
+        # --- END NMC-HOOK ---
         except BaseException as e:
             self.logger.exception("internal error while executing RPC")
             response['error'] = {

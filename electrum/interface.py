@@ -1574,6 +1574,14 @@ class Interface(Logger):
             raise RequestCorrupted(f"server history has non-unique txids for sh={sh}")
         return res
 
+    # --- NMC-HOOK: interface_name_value_proof ---
+    async def get_name_value_proof(self, sh: str, cp_height: Optional[int] = None):
+        if not is_hash256_str(sh):
+            raise Exception(f"{repr(sh)} is not a scripthash")
+        from .nmc.network_hooks import get_name_value_proof
+        return await get_name_value_proof(self, sh, cp_height=cp_height)
+    # --- END NMC-HOOK ---
+
     async def listunspent_for_scripthash(self, sh: str) -> List[dict]:
         if not is_hash256_str(sh):
             raise Exception(f"{repr(sh)} is not a scripthash")
@@ -1840,6 +1848,11 @@ def sanitize_tx_broadcast_response(server_msg) -> str:
         if substring in server_msg:
             msg = validation_error_messages[substring]
             return msg if msg else substring
+    # --- NMC-HOOK: nmc_broadcast_errors ---
+    from .nmc.network_hooks import sanitize_nmc_broadcast_response
+    if nmc_err := sanitize_nmc_broadcast_response(server_msg):
+        return nmc_err
+    # --- END NMC-HOOK ---
     # https://github.com/bitcoin/bitcoin/blob/5bb64acd9d3ced6e6f95df282a1a0f8b98522cb0/src/rpc/rawtransaction.cpp
     # https://github.com/bitcoin/bitcoin/blob/5bb64acd9d3ced6e6f95df282a1a0f8b98522cb0/src/util/error.cpp
     # https://github.com/bitcoin/bitcoin/blob/3f83c744ac28b700090e15b5dda2260724a56f49/src/common/messages.cpp#L126

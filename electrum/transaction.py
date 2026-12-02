@@ -180,12 +180,38 @@ class TxOutput:
     def scriptpubkey(self, scriptpubkey: bytes):
         self._scriptpubkey = scriptpubkey
         self._address = _NEEDS_RECALC
+        # --- NMC-HOOK: txout_name_op_cache ---
+        self._name_op = _NEEDS_RECALC
+        # --- END NMC-HOOK ---
 
     @property
     def address(self) -> Optional[str]:
         if self._address is _NEEDS_RECALC:
             self._address = get_address_from_output_script(self._scriptpubkey)
         return self._address
+
+    # --- NMC-HOOK: txout_name_methods ---
+    @property
+    def name_op(self) -> Optional[dict]:
+        if getattr(self, '_name_op', _NEEDS_RECALC) is _NEEDS_RECALC:
+            from .nmc.names import get_name_op_from_output_script
+            self._name_op = get_name_op_from_output_script(self._scriptpubkey)
+        return self._name_op
+
+    def add_name_op(self, name_op: dict) -> None:
+        from .nmc.tx_hooks import txout_add_name_op
+        txout_add_name_op(self, name_op)
+
+    @property
+    def value_display(self) -> Union[int, str]:
+        from .nmc.tx_hooks import txout_get_value_display
+        return txout_get_value_display(self)
+
+    @value_display.setter
+    def value_display(self, value: Union[int, str]) -> None:
+        from .nmc.tx_hooks import txout_set_value_display
+        txout_set_value_display(self, value)
+    # --- END NMC-HOOK ---
 
     def get_ui_address_str(self) -> str:
         addr = self.address
@@ -208,11 +234,15 @@ class TxOutput:
         return hash((self.scriptpubkey, self.value))
 
     def to_json(self):
+        # --- NMC-HOOK: txout_to_json_name_op ---
+        from .nmc.names import name_op_to_json
         d = {
             'scriptpubkey': self.scriptpubkey.hex(),
             'address': self.address,
+            'name_op': name_op_to_json(self.name_op) if self.name_op else None,
             'value_sats': self.value,
         }
+        # --- END NMC-HOOK ---
         return d
 
 
@@ -419,6 +449,17 @@ class TxInput:
 
     def value_sats(self) -> Optional[int]:
         return self.__value_sats
+
+    # --- NMC-HOOK: txin_name_methods ---
+    @property
+    def name_op(self) -> Optional[dict]:
+        from .nmc.tx_hooks import txin_get_name_op
+        return txin_get_name_op(self)
+
+    def value_sats_display(self) -> Optional[int]:
+        from .nmc.tx_hooks import txin_value_sats_display
+        return txin_value_sats_display(self)
+    # --- END NMC-HOOK ---
 
     @property
     def address(self) -> Optional[str]:
@@ -833,6 +874,10 @@ def get_script_type_from_output_script(scriptpubkey: bytes) -> Optional[str]:
         decoded = [x for x in script_GetOp(scriptpubkey)]
     except MalformedBitcoinScript:
         return None
+    # --- NMC-HOOK: strip_name_script_type ---
+    from .nmc.names import split_name_script
+    decoded = split_name_script(decoded)["address_scriptPubKey"]
+    # --- END NMC-HOOK ---
     if match_script_against_template(decoded, SCRIPTPUBKEY_TEMPLATE_P2PK):
         return 'p2pk'
     if match_script_against_template(decoded, SCRIPTPUBKEY_TEMPLATE_P2PKH):
@@ -853,6 +898,11 @@ def get_address_from_output_script(_bytes: bytes, *, net=None) -> Optional[str]:
         decoded = [x for x in script_GetOp(_bytes)]
     except MalformedBitcoinScript:
         return None
+
+    # --- NMC-HOOK: strip_name_script_addr ---
+    from .nmc.names import split_name_script
+    decoded = split_name_script(decoded)["address_scriptPubKey"]
+    # --- END NMC-HOOK ---
 
     # p2pkh
     if match_script_against_template(decoded, SCRIPTPUBKEY_TEMPLATE_P2PKH):
@@ -1521,6 +1571,23 @@ class Transaction:
         except MissingTxInputAmount:
             return None
 
+    # --- NMC-HOOK: tx_display_totals ---
+    def input_value_display(self) -> int:
+        input_values = [txin.value_sats_display() for txin in self.inputs()]
+        if any(val is None for val in input_values):
+            raise MissingTxInputAmount()
+        return sum(input_values)
+
+    def output_value_display(self) -> int:
+        return sum(o.value_display for o in self.outputs())
+
+    def get_fee_display(self) -> Optional[int]:
+        try:
+            return self.input_value_display() - self.output_value_display()
+        except MissingTxInputAmount:
+            return None
+    # --- END NMC-HOOK ---
+
     def get_input_idx_that_spent_prevout(self, prevout: TxOutpoint) -> Optional[int]:
         # build cache if there isn't one yet
         # note: can become stale and return incorrect data
@@ -1766,6 +1833,10 @@ class PartialTxInput(TxInput, PSBTSection):
 
     def to_json(self):
         d = super().to_json()
+        # --- NMC-HOOK: partial_txin_to_json ---
+        from .nmc.names import name_op_to_json
+        d['name_op'] = name_op_to_json(self.name_op) if self.name_op else None
+        # --- END NMC-HOOK ---
         d.update({
             'height': self.block_height,
             'value_sats': self.value_sats(),
@@ -1974,10 +2045,14 @@ class PartialTxInput(TxInput, PSBTSection):
     def scriptpubkey(self) -> Optional[bytes]:
         if (spk := super().scriptpubkey) is not None:
             return spk
-        if self._trusted_address is not None:
-            return bitcoin.address_to_script(self._trusted_address)
+        # --- NMC-HOOK: partial_txin_scriptpubkey ---
+        if (nmc_spk := getattr(self, '_nmc_scriptpubkey', None)) is not None:
+            return nmc_spk
         if self.witness_utxo:
             return self.witness_utxo.scriptpubkey
+        # --- END NMC-HOOK ---
+        if self._trusted_address is not None:
+            return bitcoin.address_to_script(self._trusted_address)
         return None
 
     def is_complete(self) -> bool:
@@ -2144,7 +2219,10 @@ class PartialTxInput(TxInput, PSBTSection):
         if desc := self.script_descriptor:
             sc = desc.expand()
             if script := sc.scriptcode_for_sighash:
-                return script
+                # --- NMC-HOOK: nmc_sighash_scriptcode ---
+                from .nmc.tx_hooks import nmc_scriptcode_for_sighash
+                return nmc_scriptcode_for_sighash(self, script)
+                # --- END NMC-HOOK ---
             raise Exception(f"don't know scriptcode for descriptor: {desc.to_string()}")
 
         raise UnknownTxinType(f'cannot construct preimage_script')
@@ -2184,6 +2262,10 @@ class PartialTxOutput(TxOutput, PSBTSection):
 
     def to_json(self):
         d = super().to_json()
+        # --- NMC-HOOK: partial_txin_to_json ---
+        from .nmc.names import name_op_to_json
+        d['name_op'] = name_op_to_json(self.name_op) if self.name_op else None
+        # --- END NMC-HOOK ---
         d.update({
             'desc': self.script_descriptor.to_string() if self.script_descriptor else None,
             'redeem_script': self.redeem_script.hex() if self.redeem_script else None,
@@ -2405,6 +2487,10 @@ class PartialTransaction(Transaction):
             self.locktime = locktime
         if version is not None:
             self.version = version
+        # --- NMC-HOOK: nmc_tx_version ---
+        from .nmc.tx_hooks import apply_nmc_tx_version
+        apply_nmc_tx_version(self)
+        # --- END NMC-HOOK ---
         if BIP69_sort:
             self.BIP69_sort()
         return self

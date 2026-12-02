@@ -184,14 +184,15 @@ class AddressSynchronizer(Logger, EventListener):
         return None
 
     @with_lock
-    def get_txin_value(self, txin: TxInput, *, address: str | None = None) -> Optional[int]:
+    def get_txin_value(self, txin: TxInput, *, address: str | None = None, display: bool = False) -> Optional[int]:
+        # --- NMC-HOOK: txin_value_display ---
         if txin.value_sats() is not None:
-            return txin.value_sats()
+            return txin.value_sats_display() if display else txin.value_sats()
         prevout_hash = txin.prevout.txid.hex()
         prevout_n = txin.prevout.out_idx
         if address is None:
             address = self.get_txin_address(txin)
-        if address:
+        if address and not display:
             d = self.db.get_txo_addr(prevout_hash, address)
             try:
                 v, cb = d[prevout_n]
@@ -200,8 +201,9 @@ class AddressSynchronizer(Logger, EventListener):
                 pass
         tx = self.db.get_transaction(prevout_hash)
         if tx:
-            return tx.outputs()[prevout_n].value
+            return tx.outputs()[prevout_n].value_display if display else tx.outputs()[prevout_n].value
         return None
+        # --- END NMC-HOOK ---
 
     @with_lock
     def load_unverified_transactions(self):
@@ -439,6 +441,18 @@ class AddressSynchronizer(Logger, EventListener):
             prev_txs[txin_idx] = txin_prev_tx
         return not prev_txs or self.verify_txins(tx, prev_txs)
 
+    # --- NMC-HOOK: queue_transaction ---
+    @with_lock
+    def queue_transaction(self, tx_hash: str, tx_queue_item: dict) -> bool:
+        self.db.queued_transactions[tx_hash] = tx_queue_item
+        return True
+
+    @with_lock
+    def unqueue_transaction(self, tx_hash: str) -> bool:
+        self.db.queued_transactions.pop(tx_hash, None)
+        return True
+    # --- END NMC-HOOK ---
+
     @with_lock
     def remove_transaction(self, tx_hash: str) -> None:
         """Removes a transaction AND all its dependents/children
@@ -643,6 +657,10 @@ class AddressSynchronizer(Logger, EventListener):
         history = []
         for tx_hash in tx_deltas:
             delta = tx_deltas[tx_hash]
+            # --- NMC-HOOK: history_name_delta ---
+            from .nmc.wallet_hooks import nmc_adjust_history_delta
+            delta = nmc_adjust_history_delta(self, tx_hash, delta, domain)
+            # --- END NMC-HOOK ---
             tx_mined_status = self.get_tx_height(tx_hash)
             fee = self.get_tx_fee(tx_hash)
             history.append((tx_hash, tx_mined_status, delta, fee))
@@ -969,6 +987,11 @@ class AddressSynchronizer(Logger, EventListener):
             utxo = PartialTxInput(prevout=prevout, is_coinbase_output=is_cb)
             utxo._trusted_address = address
             utxo._trusted_value_sats = value
+            # --- NMC-HOOK: addr_outputs_scriptpubkey ---
+            prev_tx = self.db.get_transaction(prevout.txid.hex())
+            if prev_tx is not None and prevout.out_idx < len(prev_tx.outputs()):
+                utxo._nmc_scriptpubkey = prev_tx.outputs()[prevout.out_idx].scriptpubkey
+            # --- END NMC-HOOK ---
             utxo.block_height = tx_height
             utxo.block_txpos = tx_pos
             if prevout_str in sent:
@@ -996,7 +1019,7 @@ class AddressSynchronizer(Logger, EventListener):
     @with_lock
     @with_local_height_cached
     def get_balance(self, domain, *, excluded_addresses: Set[str] = None,
-                    excluded_coins: Set[str] = None) -> Tuple[int, int, int]:
+                    excluded_coins: Set[str] = None, hide_expired: bool = False) -> Tuple[int, int, int]:
         """Return the balance of a set of addresses:
         confirmed and matured, unconfirmed, unmatured
         Note: intended for display-purposes. would need extreme care for "has enough funds" checks (see #8835)
@@ -1010,7 +1033,7 @@ class AddressSynchronizer(Logger, EventListener):
         assert isinstance(excluded_coins, set), f"excluded_coins should be set, not {type(excluded_coins)}"
 
         cache_key = sha256(','.join(sorted(domain)) + ';'
-                           + ','.join(sorted(excluded_coins)))
+                           + ','.join(sorted(excluded_coins)) + f';{hide_expired}')
         cached_value = self._get_balance_cache.get(cache_key)
         if cached_value:
             return cached_value
@@ -1021,12 +1044,18 @@ class AddressSynchronizer(Logger, EventListener):
 
         c = u = x = 0
         mempool_height = self.get_local_height() + 1  # height of next block
+        # --- NMC-HOOK: balance_hide_name_locked ---
+        from .nmc.wallet_hooks import nmc_hidden_value_for_utxo
+        local_height = self.get_local_height()
+        # --- END NMC-HOOK ---
         for utxo in coins.values():  # type: PartialTxInput
             if utxo.spent_height is not None:
                 continue
             if utxo.prevout.to_str() in excluded_coins:
                 continue
-            v = utxo.value_sats()
+            # --- NMC-HOOK: balance_utxo_v ---
+            v = utxo.value_sats() - nmc_hidden_value_for_utxo(utxo, local_height, hide_expired)
+            # --- END NMC-HOOK ---
             tx_height = utxo.block_height
             is_cb = utxo.is_coinbase_output()
             if is_cb and tx_height + COINBASE_MATURITY > mempool_height:
@@ -1044,7 +1073,7 @@ class AddressSynchronizer(Logger, EventListener):
                     if txin.prevout in coins:
                         coin = coins[txin.prevout]
                         if coin.block_height > 0:
-                            confirmed_spent_amount += coin.value_sats()
+                            confirmed_spent_amount += coin.value_sats() - nmc_hidden_value_for_utxo(coin, local_height, hide_expired)
                 # Compare amount, in case tx has confirmed and unconfirmed inputs, or is a coinjoin.
                 # (fixme: tx may have multiple change outputs)
                 if confirmed_spent_amount >= v:
@@ -1071,6 +1100,9 @@ class AddressSynchronizer(Logger, EventListener):
             confirmed_spending_only: bool = False,
             nonlocal_only: bool = False,
             block_height: int | None = None,
+            include_names: bool = True,
+            only_uno_txids=None,
+            only_uno_identifiers=None,
     ) -> Sequence[PartialTxInput]:
         if block_height is not None:
             # caller wants the UTXOs we had at a given height; check other parameters
@@ -1084,13 +1116,18 @@ class AddressSynchronizer(Logger, EventListener):
         if excluded_addresses:
             domain = set(domain) - set(excluded_addresses)
         mempool_height = block_height + 1  # height of next block
+        # --- NMC-HOOK: utxos_cache_key ---
+        use_cache = only_uno_txids is None and only_uno_identifiers is None
         cache_key = sha256(
             ','.join(sorted(domain))
-            + f";{mature_only};{confirmed_funding_only};{confirmed_spending_only};{nonlocal_only};{block_height}"
+            + f";{mature_only};{confirmed_funding_only};{confirmed_spending_only};{nonlocal_only};{block_height};{include_names}"
         )
-        cached = self._get_utxos_cache.get(cache_key)
-        if cached is not None:
-            return copy.deepcopy(cached)
+        if use_cache:
+            cached = self._get_utxos_cache.get(cache_key)
+            if cached is not None:
+                return copy.deepcopy(cached)
+        from .nmc.wallet_hooks import filter_nmc_utxo
+        # --- END NMC-HOOK ---
         for addr in domain:
             txos = self.get_addr_outputs(addr)
             for txo in txos.values():
@@ -1106,9 +1143,19 @@ class AddressSynchronizer(Logger, EventListener):
                 if (mature_only and txo.is_coinbase_output()
                         and txo.block_height + COINBASE_MATURITY > mempool_height):
                     continue
+                # --- NMC-HOOK: filter_nmc_utxo ---
+                if not filter_nmc_utxo(
+                    txo,
+                    include_names=include_names,
+                    only_uno_txids=only_uno_txids,
+                    only_uno_identifiers=only_uno_identifiers,
+                ):
+                    continue
+                # --- END NMC-HOOK ---
                 coins.append(txo)
                 continue
-        self._get_utxos_cache[cache_key] = copy.deepcopy(coins)
+        if use_cache:
+            self._get_utxos_cache[cache_key] = copy.deepcopy(coins)
         return coins
 
     def is_used(self, address: str) -> bool:

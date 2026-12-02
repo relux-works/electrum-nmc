@@ -1119,6 +1119,15 @@ class Network(Logger, NetworkRetryManager[ServerAddr]):
             raise RequestTimedOut()
         return await self.interface.get_history_for_scripthash(sh)
 
+    # --- NMC-HOOK: network_name_value_proof ---
+    @best_effort_reliable
+    @catch_server_exceptions
+    async def get_name_value_proof(self, sh: str, cp_height: Optional[int] = None):
+        if self.interface is None:
+            raise RequestTimedOut()
+        return await self.interface.get_name_value_proof(sh, cp_height=cp_height)
+    # --- END NMC-HOOK ---
+
     @best_effort_reliable
     @catch_server_exceptions
     async def listunspent_for_scripthash(self, sh: str) -> List[dict]:

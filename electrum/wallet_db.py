@@ -548,6 +548,10 @@ class WalletDBUpgrader(Logger):
             for channel in channels:
                 channel['state'] = 'OPENING'
             self.put('channels', channels)
+        # --- NMC-HOOK: legacy_338_name_value_migration ---
+        for key in ('txi', 'txo', 'spent_outpoints', 'transactions', 'addr_history', 'verified_tx3', 'tx_fees'):
+            self.put(key, None)
+        # --- END NMC-HOOK ---
         self.put('seed_version', 21)
 
     def _convert_version_22(self):
@@ -2127,6 +2131,9 @@ class WalletDB(JsonDB):
         self.history = self.get_dict('addr_history')             # address -> list of (txid, height)
         self.verified_tx = self.get_dict('verified_tx3')         # txid -> (height, timestamp, txpos, header_hash)
         self.tx_fees = self.get_dict('tx_fees')                  # type: Dict[str, TxFeesValue]
+        # --- NMC-HOOK: queued_transactions_db ---
+        self.queued_transactions = self.get_dict('queued_transactions')  # type: Dict[str, Dict]
+        # --- END NMC-HOOK ---
         # scripthash -> outpoint -> value
         self._prevouts_by_scripthash = self.get_dict('prevouts_by_scripthash')  # type: Dict[str, Dict[str, int]]
         # remove unreferenced tx
