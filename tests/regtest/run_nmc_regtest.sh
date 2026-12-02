@@ -67,11 +67,12 @@ for _ in $(seq 1 60); do
 done
 
 echo "[regtest] 2. Creating Electrum-NMC wallet & starting daemon..."
-elx create -w "${WALLET_PATH}" --encrypt_file=false >/dev/null
+elx --offline create -w "${WALLET_PATH}" --encrypt_file=false >/dev/null
 elx daemon -d --oneserver --server 127.0.0.1:51001:t
 sleep 2
 elx load_wallet -w "${WALLET_PATH}" >/dev/null
 
+H=0
 for _ in $(seq 1 60); do
     H="$(elx getinfo | "${PYTHON_BIN}" -c "import json,sys; print(json.load(sys.stdin).get('blockchain_height', 0))")"
     if [ "${H}" -ge 105 ]; then
@@ -80,6 +81,7 @@ for _ in $(seq 1 60); do
     fi
     sleep 1
 done
+[ "${H}" -ge 105 ] || { echo "Timeout waiting for initial sync to 105 (got ${H})"; elx getinfo; exit 1; }
 
 RECV_ADDR="$(elx -w "${WALLET_PATH}" getunusedaddress)"
 OTHER_ADDR="$(elx -w "${WALLET_PATH}" createnewaddress)"
