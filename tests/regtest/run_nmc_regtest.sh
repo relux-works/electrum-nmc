@@ -101,7 +101,7 @@ done
 [ "${BAL}" = "10" ] || [ "${BAL}" = "10.0" ] || { echo "Expected 10 NMC balance, got ${BAL}"; exit 1; }
 
 echo "[regtest] 4. Testing name_new -> 12 blocks -> name_firstupdate -> 12 blocks -> name_show..."
-NEW_JSON="$(elx -w "${WALLET_PATH}" name_new d/regtest-e2e --feerate 10)"
+NEW_JSON="$(elx -w "${WALLET_PATH}" name_new --identifier d/regtest-e2e --feerate 10)"
 NEW_TX="$(echo "${NEW_JSON}" | "${PYTHON_BIN}" -c "import json,sys; print(json.load(sys.stdin)['tx'])")"
 NEW_TXID="$(elx broadcast "${NEW_TX}")"
 echo "[regtest] Broadcast name_new txid=${NEW_TXID}"
