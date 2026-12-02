@@ -146,9 +146,27 @@ def nmc_can_rbf_tx(wallet, tx, *, is_dscancel: bool = False) -> bool:
     """Return False if RBF or dscancel would break a queued name tx or burn a name UTXO."""
     txid = tx.txid()
     queued = getattr(wallet.db, 'queued_transactions', None) or {}
+    trigger_txids = set()
     for item in queued.values():
         send_when = item.get('sendWhen') if isinstance(item, dict) else None
-        if isinstance(send_when, dict) and txid is not None and send_when.get('txid') == txid:
+        if isinstance(send_when, dict) and send_when.get('txid'):
+            trig = send_when['txid']
+            trigger_txids.add(trig)
+            if txid is not None and trig == txid:
+                return False
+    # Defense-in-depth if caller already stripped signatures so tx.txid() is None
+    if txid is None and trigger_txids:
+        tx_in_prevouts = [txin.prevout for txin in tx.inputs()]
+        tx_out_spks = [(o.scriptpubkey, o.value) for o in tx.outputs()]
+        for trig in trigger_txids:
+            trig_tx = wallet.adb.db.get_transaction(trig)
+            if trig_tx is not None:
+                if (
+                    [ti.prevout for ti in trig_tx.inputs()] == tx_in_prevouts
+                    and [(o.scriptpubkey, o.value) for o in trig_tx.outputs()] == tx_out_spks
+                ):
+                    return False
+        if any(o.name_op is not None and o.name_op.get("op") == OP_NAME_NEW for o in tx.outputs()):
             return False
     if is_dscancel:
         for txin in tx.inputs():
@@ -161,6 +179,30 @@ def nmc_can_rbf_tx(wallet, tx, *, is_dscancel: bool = False) -> bool:
         if any(o.name_op is not None for o in tx.outputs()):
             return False
     return True
+
+
+def nmc_resolve_sweep_max_outputs(
+    tx_inputs,
+    outputs,
+    *,
+    to_distribute: int,
+    fee: int,
+    fee_estimator,
+    dust_threshold: int,
+):
+    """Drop an unneeded 0-swartz/dust currency remainder output when sweeping an active name UTXO."""
+    from ..transaction import PartialTransaction
+    from ..util import NotEnoughFunds
+
+    if to_distribute - fee >= dust_threshold:
+        return None
+    name_only = [o for o in outputs if o.name_op is not None]
+    if not name_only:
+        return None
+    tx_name_only = PartialTransaction.from_io(list(tx_inputs), list(name_only))
+    if to_distribute < fee_estimator(tx_name_only.estimated_size()):
+        raise NotEnoughFunds()
+    return name_only
 
 
 def nmc_bump_fee_fixed_outputs(wallet, old_outputs, old_change_addrs):
@@ -278,6 +320,16 @@ def nmc_build_sweep_outputs(
     fee = fee_policy.estimate_fee(est_tx.estimated_size(), network=network)
 
     remaining = total - fee - name_value_total
+    if name_outputs and remaining < dust_threshold_sat:
+        # Try sweeping with only the OP_NAME_UPDATE output (sending any < dust remainder to fee)
+        est_name_tx = PartialTransaction.from_io(inputs, list(name_outputs))
+        fee_name_only = fee_policy.estimate_fee(est_name_tx.estimated_size(), network=network)
+        if total - name_value_total < fee_name_only:
+            raise Exception(
+                _('Not enough funds on address.') + '\nTotal: %d swartz\nFee: %d' % (total, fee_name_only)
+            )
+        return list(name_outputs)
+
     if remaining < 0:
         raise Exception(
             _('Not enough funds on address.') + '\nTotal: %d swartz\nFee: %d' % (total, fee)

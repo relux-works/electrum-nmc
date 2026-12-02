@@ -91,3 +91,60 @@ def apply_nmc_tx_version(tx) -> None:
     """Set tx.version = NAMECOIN_VERSION (0x7100) whenever any output has a name_op."""
     if any(o.name_op is not None for o in tx.outputs()):
         tx.version = NAMECOIN_VERSION
+
+
+class NamecoinTxOutputMixin:
+    """Mixin adding Namecoin name_op and value_display helpers to TxOutput."""
+
+    @property
+    def name_op(self) -> Optional[dict]:
+        spk = self._scriptpubkey
+        if getattr(self, '_name_op_spk', None) != spk:
+            self._name_op = get_name_op_from_output_script(spk)
+            self._name_op_spk = spk
+        return self._name_op
+
+    def add_name_op(self, name_op: dict) -> None:
+        txout_add_name_op(self, name_op)
+
+    @property
+    def value_display(self) -> Union[int, str]:
+        return txout_get_value_display(self)
+
+    @value_display.setter
+    def value_display(self, value: Union[int, str]) -> None:
+        txout_set_value_display(self, value)
+
+
+class NamecoinTxInputMixin:
+    """Mixin adding Namecoin name_op and value_sats_display helpers to TxInput."""
+
+    @property
+    def name_op(self) -> Optional[dict]:
+        return txin_get_name_op(self)
+
+    def value_sats_display(self) -> Optional[int]:
+        return txin_value_sats_display(self)
+
+
+class NamecoinTransactionMixin:
+    """Mixin adding Namecoin display value totals to Transaction."""
+
+    def input_value_display(self) -> int:
+        from ..transaction import MissingTxInputAmount
+
+        input_values = [txin.value_sats_display() for txin in self.inputs()]
+        if any(val is None for val in input_values):
+            raise MissingTxInputAmount()
+        return sum(input_values)
+
+    def output_value_display(self) -> int:
+        return sum(o.value_display for o in self.outputs())
+
+    def get_fee_display(self) -> Optional[int]:
+        from ..transaction import MissingTxInputAmount
+
+        try:
+            return self.input_value_display() - self.output_value_display()
+        except MissingTxInputAmount:
+            return None

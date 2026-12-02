@@ -409,6 +409,9 @@ class Network(Logger, NetworkRetryManager[ServerAddr]):
         return self.channel_db is not None
 
     def start_gossip(self):
+        # --- NMC-HOOK: disable_ln_gossip ---
+        return
+        # --- END NMC-HOOK ---
         from . import lnrouter
         from . import channel_db
         from . import lnworker

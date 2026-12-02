@@ -935,25 +935,10 @@ class Interface(Logger):
         assert_dict_contains_field(res, field_name='max')
         assert_non_negative_integer(res['count'])
         assert_non_negative_integer(res['max'])
-        if self.active_protocol_tuple >= (1, 6):
-            hex_headers_list = assert_dict_contains_field(res, field_name='headers')
-            assert_list_or_tuple(hex_headers_list)
-            from .nmc import auxpow as _nmc_auxpow
-            headers = _nmc_auxpow.decode_protocol16_headers(
-                hex_headers_list, start_height, res['count'], cp_height
-            )
-        else:  # proto 1.4.x
-            hex_headers_concat = assert_dict_contains_field(res, field_name='hex')
-            assert_hex_str(hex_headers_concat)
-            expected_hex_size = HEADER_SIZE * 2 * res['count']
-            if len(hex_headers_concat) < expected_hex_size:
-                raise RequestCorrupted('inconsistent chunk hex and count (AuxPoW)')
-            raw_bytes = bfh(hex_headers_concat)
-            if len(raw_bytes) == HEADER_SIZE * res['count']:
-                headers = list(util.chunks(raw_bytes, size=HEADER_SIZE))
-            else:
-                from .nmc import auxpow as _nmc_auxpow
-                headers = _nmc_auxpow.split_raw_headers(raw_bytes, start_height, res['count'])
+        from .nmc.auxpow import decode_block_headers_response
+        headers = decode_block_headers_response(
+            res, is_proto16=self.active_protocol_tuple >= (1, 6), start_height=start_height, cp_height=cp_height
+        )
         # --- END NMC-HOOK ---
         # we never request more than MAX_NUM_HEADERS_IN_REQUEST headers, but we enforce those fit in a single response
         if res['max'] < MAX_NUM_HEADERS_PER_REQUEST:
@@ -1062,7 +1047,9 @@ class Interface(Logger):
             start = time.perf_counter()
             self.session = session  # type: NotificationSession
             self.session.set_default_timeout(self.network.get_network_timeout_seconds(NetworkTimeout.Generic))
-            client_prange = [version.PROTOCOL_VERSION_MIN, version.PROTOCOL_VERSION_MAX]
+            # --- NMC-HOOK: cap_protocol_for_auxpow_electrumx ---
+            client_prange = [version.PROTOCOL_VERSION_MIN, '1.5']
+            # --- END NMC-HOOK ---
             try:
                 ver = await session.send_request('server.version', [self.client_name(), client_prange])
             except aiorpcx.jsonrpc.RPCError as e:
@@ -1657,7 +1644,9 @@ class Interface(Logger):
             return ''
         if not isinstance(res, str):
             raise RequestCorrupted(f'{res!r} should be a str')
-        address = res.removeprefix('bitcoin:')
+        # --- NMC-HOOK: donation_namecoin_prefix ---
+        address = res.removeprefix('namecoin:').removeprefix('bitcoin:')
+        # --- END NMC-HOOK ---
         if not bitcoin.is_address(address):
             # note: do not hard-fail -- allow server to use future-type
             #       bitcoin address we do not recognize

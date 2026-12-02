@@ -219,7 +219,11 @@ class ConfigureNameDialog(QDialog, MessageBoxMixin):
             try:
                 cbor_data = cbor2.loads(value)
                 if isinstance(cbor_data, dict):
-                    self.ui.btnDNSEditor.setDisabled(True)
+                    # Valid CBOR map: keep DNS Editor enabled (show_configure_dns supports CBOR dicts),
+                    # show Hex tab, and clear stale ASCII text.
+                    self.ui.tabWidget.setCurrentIndex(1)
+                    self.ui.dataEdit.setText("")
+                    self.ui.btnDNSEditor.setDisabled(False)
                     return
             except Exception:
                 pass
@@ -288,7 +292,8 @@ class ConfigureNameDialog(QDialog, MessageBoxMixin):
                 elif record_type == "ds":
                     validate_DNSSEC(data[3], data[2], data[1])
                 elif record_type == "tls":
-                    validate_TLS(data)
+                    if isinstance(data, str):
+                        validate_TLS(data)
                 elif record_type == "sshfp":
                     validate_SSH(data[0], data[1], data[2])
                 elif record_type == "txt":

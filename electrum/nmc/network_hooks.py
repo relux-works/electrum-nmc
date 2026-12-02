@@ -89,22 +89,30 @@ def nmc_register_daemon_callbacks(daemon) -> None:
         return
     daemon._nmc_queued_cb_registered = True
     daemon._nmc_queued_lock = asyncio.Lock()
+    daemon._nmc_queued_rescan = False
 
     async def _flush_all_wallets():
         if daemon._nmc_queued_lock.locked():
+            daemon._nmc_queued_rescan = True
             return
         async with daemon._nmc_queued_lock:
-            if not daemon.network or not daemon.network.is_connected():
-                return
-            cmd_runner = Commands(config=daemon.config, network=daemon.network, daemon=daemon)
-            for wallet in list(daemon.get_wallets().values()):
-                queued = getattr(wallet.db, 'queued_transactions', None)
-                if not queued:
-                    continue
-                try:
-                    await cmd_runner.updatequeuedtransactions(wallet=wallet)
-                except Exception as e:
-                    daemon.logger.warning(f"nmc queued tx auto-broadcast failed: {e!r}")
+            while True:
+                daemon._nmc_queued_rescan = False
+                if not daemon.network or not daemon.network.is_connected():
+                    return
+                cmd_runner = Commands(config=daemon.config, network=daemon.network, daemon=daemon)
+                for wallet in list(daemon.get_wallets().values()):
+                    queued = getattr(wallet.db, 'queued_transactions', None)
+                    if not queued:
+                        continue
+                    try:
+                        ok, errs = await cmd_runner.updatequeuedtransactions(wallet=wallet)
+                        if not ok:
+                            daemon.logger.warning(f"nmc queued tx auto-broadcast errors: {errs}")
+                    except Exception as e:
+                        daemon.logger.warning(f"nmc queued tx auto-broadcast failed: {e!r}")
+                if not daemon._nmc_queued_rescan:
+                    break
 
     def _on_blockchain_updated(*_args):
         loop = getattr(daemon, 'asyncio_loop', None)
@@ -113,3 +121,14 @@ def nmc_register_daemon_callbacks(daemon) -> None:
 
     daemon._nmc_on_blockchain_updated = _on_blockchain_updated
     util.register_callback(_on_blockchain_updated, ['blockchain_updated'])
+
+
+def nmc_unregister_daemon_callbacks(daemon) -> None:
+    """Unregister Daemon's blockchain_updated callback during shutdown."""
+    from .. import util
+
+    cb = getattr(daemon, '_nmc_on_blockchain_updated', None)
+    if cb is not None:
+        util.unregister_callback(cb)
+        daemon._nmc_on_blockchain_updated = None
+    daemon._nmc_queued_cb_registered = False

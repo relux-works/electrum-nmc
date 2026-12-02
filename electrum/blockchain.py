@@ -404,26 +404,8 @@ class Blockchain(Logger):
 
     def verify_chunk(self, index: int, data: bytes) -> bytes:
         # --- NMC-HOOK: auxpow_verify_chunk ---
-        stripped = bytearray()
-        start_position = 0
-        start_height = index * CHUNK_SIZE
-        prev_hash = self.get_hash(start_height - 1)
-        target = self.get_target(index-1)
-        i = 0
-        while start_position < len(data):
-            height = start_height + i
-            try:
-                expected_header_hash = self.get_hash(height)
-            except MissingHeader:
-                expected_header_hash = None
-            stripped.extend(data[start_position:start_position + HEADER_SIZE])
-            header, start_position = deserialize_full_header(
-                data, height, expect_trailing_data=True, start_position=start_position
-            )
-            self.verify_header(header, prev_hash, target, expected_header_hash)
-            prev_hash = hash_header(header)
-            i += 1
-        return bytes(stripped)
+        from .nmc.auxpow import verify_nmc_chunk
+        return verify_nmc_chunk(self, index, data)
         # --- END NMC-HOOK ---
 
     @with_lock

@@ -3,12 +3,10 @@
 <plist version="1.0">
 <dict>
     <!-- Hardened Runtime entitlements for Electrum-NMC:
-         Notice we intentionally OMIT allow-dyld-environment-variables and
-         disable-library-validation so DYLD_INSERT_LIBRARIES injection is blocked
+         We intentionally OMIT allow-dyld-environment-variables, disable-library-validation,
+         and allow-jit (QtQml is excluded) so DYLD_INSERT_LIBRARIES injection is blocked
          and every bundled dylib/so must match our Relux Works Team ID. -->
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-    <true/>
-    <key>com.apple.security.cs.allow-jit</key>
     <true/>
 
     <!-- Camera access, to read QR codes -->

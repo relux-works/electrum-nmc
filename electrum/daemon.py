@@ -656,6 +656,10 @@ class Daemon(Logger):
         self._stop_entered = True
         self._stopping_soon_or_errored.set()
         self.logger.info("stop() entered. initiating shutdown")
+        # --- NMC-HOOK: daemon_unregister_callbacks ---
+        from .nmc.network_hooks import nmc_unregister_daemon_callbacks
+        nmc_unregister_daemon_callbacks(self)
+        # --- END NMC-HOOK ---
         try:
             if self.gui_object:
                 self.gui_object.stop()

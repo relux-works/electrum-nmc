@@ -265,7 +265,9 @@ class AddressList(MyTreeView):
         address = key
         label = self.wallet.get_label_for_address(address)
         num = self.wallet.adb.get_address_history_len(address)
-        c, u, x = self.wallet.get_addr_balance(address)
+        # --- NMC-HOOK: address_list_refresh_hide_expired ---
+        c, u, x = self.wallet.get_addr_balance(address, hide_expired=True)
+        # --- END NMC-HOOK ---
         balance = c + u + x
         balance_text = self.main_window.format_amount(balance, whitespaces=True)
         balance_text_nots = self.main_window.format_amount(balance, whitespaces=False, add_thousands_sep=False)

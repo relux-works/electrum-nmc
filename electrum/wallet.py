@@ -2243,7 +2243,13 @@ class Abstract_Wallet(ABC, Logger, EventListener):
             input_amount = sum(c.value_sats() for c in tx_inputs)  # may change if reserve is needed
             allocated_amount = sum(o.value for o in outputs if not parse_max_spend(o.value))
             to_distribute = input_amount - allocated_amount
-            distribute_amount(to_distribute - fee)
+            # --- NMC-HOOK: sweep_drop_dust_remainder ---
+            from .nmc.wallet_hooks import nmc_resolve_sweep_max_outputs
+            if is_sweep and nmc_name_op is not None and (name_only := nmc_resolve_sweep_max_outputs(tx_inputs, outputs, to_distribute=to_distribute, fee=fee, fee_estimator=fee_estimator, dust_threshold=self.dust_threshold())) is not None:
+                outputs = name_only
+            else:
+                distribute_amount(to_distribute - fee)
+            # --- END NMC-HOOK ---
 
             if self.should_keep_reserve_utxo(tx_inputs, outputs, is_anchor_channel_opening):
                 # check if any input of the tx is == LN_UTXO_RESERVE, then we can just remove the input
@@ -2450,12 +2456,14 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         """
         assert tx
         old_tx_size = tx.estimated_size()  # estimate before stripping tx for more accurate estimate
+        # --- NMC-HOOK: rbf_check_before_strip ---
+        if not self.can_rbf_tx(tx):
+            raise CannotBumpFee(_('Transaction is final'))
+        # --- END NMC-HOOK ---
         if not isinstance(tx, PartialTransaction):
             tx = PartialTransaction.from_tx(tx)
         assert isinstance(tx, PartialTransaction)
         tx.remove_signatures()
-        if not self.can_rbf_tx(tx):
-            raise CannotBumpFee(_('Transaction is final'))
         new_fee_rate = quantize_feerate(new_fee_rate)  # strip excess precision
         tx.add_info_from_wallet(self)
         if tx.is_missing_info_from_network():
@@ -2769,13 +2777,14 @@ class Abstract_Wallet(ABC, Logger, EventListener):
         """
         assert tx
         old_tx_size = tx.estimated_size()  # estimate before stripping tx for more accurate estimate
+        # --- NMC-HOOK: dscancel_check_before_strip ---
+        if not self.can_rbf_tx(tx, is_dscancel=True):
+            raise CannotDoubleSpendTx(_('Transaction is final'))
+        # --- END NMC-HOOK ---
         if not isinstance(tx, PartialTransaction):
             tx = PartialTransaction.from_tx(tx)
         assert isinstance(tx, PartialTransaction)
         tx.remove_signatures()
-
-        if not self.can_rbf_tx(tx, is_dscancel=True):
-            raise CannotDoubleSpendTx(_('Transaction is final'))
         new_fee_rate = quantize_feerate(new_fee_rate)  # strip excess precision
         tx.add_info_from_wallet(self)
         if tx.is_missing_info_from_network():
@@ -4294,6 +4303,11 @@ class Deterministic_Wallet(Abstract_Wallet):
         self.synchronize()
 
     def _init_lnworker(self):
+        # --- NMC-HOOK: disable_lnworker_init ---
+        if not self.can_have_lightning():
+            self.lnworker = None
+            return
+        # --- END NMC-HOOK ---
         # lightning_privkey2 is not deterministic (legacy wallets, bip39)
         ln_xprv = self.db.get('lightning_xprv') or self.db.get('lightning_privkey2')
         # lnworker can only be initialized once receiving addresses are available

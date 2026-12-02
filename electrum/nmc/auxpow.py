@@ -254,6 +254,8 @@ def deserialize_full_header(
 
 def split_raw_headers(data: bytes, start_height: int, expected_count: int) -> List[bytes]:
     """Split a concatenated protocol-1.4 hex chunk (possibly variable-length AuxPoW) into raw headers."""
+    from ..interface import RequestCorrupted
+
     if len(data) == HEADER_SIZE * expected_count:
         return [data[i * HEADER_SIZE:(i + 1) * HEADER_SIZE] for i in range(expected_count)]
     headers: List[bytes] = []
@@ -261,17 +263,21 @@ def split_raw_headers(data: bytes, start_height: int, expected_count: int) -> Li
     i = 0
     while pos < len(data):
         next_start = pos
-        _, pos = deserialize_full_header(
-            data,
-            start_height + i,
-            expect_trailing_data=True,
-            start_position=pos,
-            has_auxpow=True,
-        )
+        try:
+            _, pos = deserialize_full_header(
+                data,
+                start_height + i,
+                expect_trailing_data=True,
+                start_position=pos,
+                has_auxpow=True,
+            )
+        except Exception as e:
+            raise RequestCorrupted(f"split_raw_headers failed at height {start_height + i}: {e}") from e
+        if pos <= next_start:
+            raise RequestCorrupted(f"split_raw_headers made no progress at height {start_height + i}")
         headers.append(data[next_start:pos])
         i += 1
     if len(headers) != expected_count:
-        from ..interface import RequestCorrupted
         raise RequestCorrupted(f"split_raw_headers count mismatch: parsed {len(headers)} != expected {expected_count}")
     return headers
 
@@ -282,27 +288,22 @@ def decode_protocol16_headers(
     expected_count: int,
     cp_height: int,
 ) -> List[bytes]:
-    """Decode protocol 1.6 `headers` list, tolerating upstream ElectrumX 2.0.1 AuxPoW slicing bug.
+    """Decode protocol 1.6 `headers` list, tolerating untruncated AuxPoW and ElectrumX 2.0.1 slicing bug.
 
     Upstream spesmilo/electrumx 2.0.1's `block_headers_array` slices `read_headers(start_height, count)`
-    using `header_offset(0..k)` instead of `header_len(start_height + i)`. For `cp_height == 0`,
-    re-joining the items recovers the exact concatenated AuxPoW bytes so `split_raw_headers` can
-    slice them safely on AuxPoW header boundaries.
+    using `header_offset(0..k)` instead of `header_len(start_height + i)`, and also returns full
+    untruncated AuxPoW headers even when `cp_height != 0`. For `cp_height != 0`, recovered headers
+    are truncated to their pure 80-byte representation so `blockchain.verify_chunk()` verifies them
+    against the hardcoded checkpoint hash chain.
     """
     from ..interface import RequestCorrupted, assert_hex_str
 
     for item in hex_headers_list:
         assert_hex_str(item)
 
-    if cp_height != 0:
-        if len(hex_headers_list) != expected_count:
-            raise RequestCorrupted(f"{len(hex_headers_list)=} != {expected_count=}")
-        raw_headers = []
-        for item in hex_headers_list:
-            if len(item) != HEADER_SIZE * 2:
-                raise RequestCorrupted(f"invalid checkpointed header size. got {len(item)//2}, expected {HEADER_SIZE}")
-            raw_headers.append(bfh(item))
-        return raw_headers
+    if cp_height != 0 and len(hex_headers_list) == expected_count:
+        if all(len(item) == HEADER_SIZE * 2 for item in hex_headers_list):
+            return [bfh(item) for item in hex_headers_list]
 
     if len(hex_headers_list) == expected_count:
         raw_headers = [bfh(item) for item in hex_headers_list]
@@ -316,18 +317,83 @@ def decode_protocol16_headers(
                     boundaries_ok = False
                     break
             if boundaries_ok:
-                return raw_headers
+                return [raw[:HEADER_SIZE] for raw in raw_headers] if cp_height != 0 else raw_headers
 
     joined = b"".join(bfh(item) for item in hex_headers_list)
     if len(joined) < HEADER_SIZE * expected_count:
         raise RequestCorrupted(f"protocol 1.6 headers too short: {len(joined)} bytes for {expected_count} headers")
-    return split_raw_headers(joined, start_height, expected_count)
+    headers = split_raw_headers(joined, start_height, expected_count)
+    return [h[:HEADER_SIZE] for h in headers] if cp_height != 0 else headers
+
+
+def decode_block_headers_response(
+    res: dict,
+    *,
+    is_proto16: bool,
+    start_height: int,
+    cp_height: int,
+) -> List[bytes]:
+    """Decode `blockchain.block.headers` response for protocol 1.4.x or 1.6 with AuxPoW support."""
+    from .. import util
+    from ..interface import (
+        RequestCorrupted,
+        assert_dict_contains_field,
+        assert_hex_str,
+        assert_list_or_tuple,
+    )
+
+    if is_proto16:
+        hex_headers_list = assert_dict_contains_field(res, field_name='headers')
+        assert_list_or_tuple(hex_headers_list)
+        return decode_protocol16_headers(hex_headers_list, start_height, res['count'], cp_height)
+
+    hex_headers_concat = assert_dict_contains_field(res, field_name='hex')
+    assert_hex_str(hex_headers_concat)
+    expected_hex_size = HEADER_SIZE * 2 * res['count']
+    if len(hex_headers_concat) < expected_hex_size:
+        raise RequestCorrupted('inconsistent chunk hex and count (AuxPoW)')
+    raw_bytes = bfh(hex_headers_concat)
+    if len(raw_bytes) == HEADER_SIZE * res['count']:
+        return list(util.chunks(raw_bytes, size=HEADER_SIZE))
+    headers = split_raw_headers(raw_bytes, start_height, res['count'])
+    return [h[:HEADER_SIZE] for h in headers] if cp_height != 0 else headers
+
+
+def verify_nmc_chunk(chain, index: int, data: bytes) -> bytes:
+    """Verify a Namecoin header chunk (pure 80-byte or variable-length AuxPoW) and return stripped 80-byte headers."""
+    from .. import blockchain
+
+    stripped = bytearray()
+    start_position = 0
+    start_height = index * blockchain.CHUNK_SIZE
+    prev_hash = chain.get_hash(start_height - 1)
+    target = chain.get_target(index - 1)
+    i = 0
+    while start_position < len(data):
+        height = start_height + i
+        try:
+            expected_header_hash = chain.get_hash(height)
+        except blockchain.MissingHeader:
+            expected_header_hash = None
+        stripped.extend(data[start_position:start_position + HEADER_SIZE])
+        header, start_position = deserialize_full_header(
+            data, height, expect_trailing_data=True, start_position=start_position
+        )
+        chain.verify_header(header, prev_hash, target, expected_header_hash)
+        prev_hash = blockchain.hash_header(header)
+        i += 1
+    return bytes(stripped)
 
 
 def hash_parent_header(header: dict) -> str:
     """Return the PoW hash for a Namecoin header (parent block hash if AuxPoW is active)."""
     from .. import blockchain
 
+    height = header.get('block_height', 0)
+    if height >= constants.net.AUXPOW_START_HEIGHT and get_chain_id(header) != constants.net.AUXPOW_CHAIN_ID:
+        raise AuxPowVerifyError(
+            f"Header at height {height} has wrong chain ID: {get_chain_id(header)} != {constants.net.AUXPOW_CHAIN_ID}"
+        )
     if not auxpow_active(header):
         return blockchain.hash_header(header)
 

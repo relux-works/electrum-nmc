@@ -34,8 +34,12 @@ old = """        cursor = 0
             height += 1"""
 new = """        cursor = 0
         height = start_height
+        fixed_80 = bool(cp_height and count and len(headers) == 80 * count)
         while cursor < len(headers):
-            next_cursor = cursor + self.db.header_len(height)
+            step = 80 if fixed_80 else self.db.header_len(height)
+            if step <= 0:
+                raise ValueError(f'invalid header_len {step} at height {height}')
+            next_cursor = cursor + step
             header = headers[cursor:next_cursor]
             result['headers'].append(header.hex())
             cursor = next_cursor
@@ -44,7 +48,7 @@ if old in src:
     path.write_text(src.replace(old, new, 1), encoding="utf-8")
     print(f"Patched AuxPoW protocol 1.6 block_headers_array in {path}")
 else:
-    print(f"Upstream block_headers_array already changed in {path}; skipping patch")
+    raise SystemExit(f"ERROR: expected block_headers_array pattern not found in {path}")
 PY
 
 COPY electrumx-entrypoint.sh /usr/local/bin/electrumx-entrypoint.sh

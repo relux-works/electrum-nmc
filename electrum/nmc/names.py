@@ -422,14 +422,14 @@ def validate_DNSSEC(Hash: str, HashType: int, Algorithm: int) -> None:
         if HashType is not None:
             if HashType == 1:
                 raise Exception("Warning: Insecure hash algorithm SHA-1 (HashType 1)")
-            elif HashType == 2:
+            elif HashType in (2, 4):
                 pass
             else:
                 raise Exception(f"Warning: Unknown hash algorithm {HashType}")
         if Algorithm is not None:
-            if Algorithm in (15, 16):
+            if Algorithm in (8, 13, 14, 15, 16):
                 pass
-            elif Algorithm in (1, 3, 5, 6, 7, 8, 10, 13, 14):
+            elif Algorithm in (1, 3, 5, 6, 7, 10):
                 raise Exception(f"Warning: Insecure signature algorithm {Algorithm}.")
             else:
                 raise Exception(f"Warning: Algorithm {Algorithm} is unsupported.")
@@ -1193,9 +1193,7 @@ def get_domain_records_map(domain, value):
     records = []
     remaining = {}
     for subdomain, single_value in value.items():
-        if subdomain == "":
-            continue
-        single_domain = f"{subdomain}.{domain}"
+        single_domain = domain if subdomain == "" else f"{subdomain}.{domain}"
         if isinstance(single_value, str):
             single_value = {"ip": single_value}
         new_records, rem = get_domain_records(single_domain, single_value)

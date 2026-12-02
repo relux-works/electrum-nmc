@@ -20,6 +20,8 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -47,12 +49,10 @@ jobs:
         run: |
           brew install autoconf automake libtool
 
-      - name: Install build and runtime dependencies
+      - name: Install hash-verified build and runtime dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r contrib/requirements/requirements.txt
-          pip install -r contrib/requirements/requirements-binaries.txt
-          pip install cbor2==6.3.0 pyinstaller==6.22.3 pytest==9.2.0
+          python -m pip install --require-hashes --no-deps -r contrib/osx/requirements-macos-build-base.txt
+          python -m pip install --require-hashes --no-deps --no-build-isolation -r contrib/osx/requirements-macos-nmc.txt
 
       - name: Compile Qt6 forms & run pre-build unit/GUI smoke tests
         env:
@@ -135,11 +135,18 @@ jobs:
           ZIP="release-assets/Electrum-NMC-${TAG}-macos-${ARCH}.app.zip"
           ./contrib/osx/sign_and_package.sh dist/Electrum-NMC.app "${DMG}" "${ZIP}"
 
-          # Post-sign Hardened Runtime execution smoke test (verifies Library Validation works!)
+          # Post-sign Hardened Runtime execution smoke test (verifies Library Validation & no allow-jit!)
           TMPDIR_POST="$(mktemp -d)"
           dist/Electrum-NMC.app/Contents/MacOS/Electrum-NMC --offline -D "${TMPDIR_POST}" version
           rm -rf "${TMPDIR_POST}"
-          codesign --display --entitlements - dist/Electrum-NMC.app
+          ENTS="$(codesign --display --entitlements - dist/Electrum-NMC.app 2>&1)"
+          echo "${ENTS}"
+          for forbidden in allow-dyld-environment-variables disable-library-validation allow-jit; do
+            if echo "${ENTS}" | grep -q "${forbidden}"; then
+              echo "ERROR: Forbidden entitlement found: ${forbidden}" >&2
+              exit 1
+            fi
+          done
 
           (cd release-assets && shasum -a 256 *.dmg *.zip > SHA256SUMS.txt)
           cat release-assets/SHA256SUMS.txt
@@ -150,6 +157,14 @@ jobs:
           security delete-keychain "${RUNNER_TEMP}/build.keychain-db" 2>/dev/null || true
           security list-keychains -d user -s login.keychain-db 2>/dev/null || true
           rm -f "${RUNNER_TEMP}/cert.p12" "${RUNNER_TEMP}/AuthKey.p8"
+
+      - name: Attest build provenance (SLSA / Sigstore)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/*.dmg
+            release-assets/*.app.zip
+            release-assets/SHA256SUMS.txt
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -518,8 +518,8 @@ class ConfigureDNSDialog(QDialog, MessageBoxMixin):
         ht = self.ui.editDSHashType.text()
         alg = self.ui.editDSAlgorithm.text()
         try:
-            ht_i = int(ht) if ht else 0
-            alg_i = int(alg) if alg else 0
+            ht_i = int(ht) if ht else None
+            alg_i = int(alg) if alg else None
             validate_DNSSEC(h, ht_i, alg_i)
             self.ui.ErrorLabel.clear()
         except ValueError:
@@ -552,10 +552,12 @@ class ConfigureDNSDialog(QDialog, MessageBoxMixin):
         fp_type = self.ui.editSSHFPFingerprintType.text()
         alg = self.ui.editSSHFPAlgorithm.text()
         try:
-            fp_i = int(fp_type) if fp_type else 0
-            alg_i = int(alg) if alg else 0
+            fp_i = int(fp_type) if fp_type else None
+            alg_i = int(alg) if alg else None
             validate_SSH(alg_i, fp_i, fp)
             self.ui.ErrorLabel.clear()
+        except ValueError:
+            self.ui.ErrorLabel.setText("Fingerprint type and Algorithm must be integers")
         except Exception as e:
             self.ui.ErrorLabel.setText(f"{e}")
 
@@ -565,9 +567,9 @@ class ConfigureDNSDialog(QDialog, MessageBoxMixin):
         port = self.ui.editSRVPort.text()
         host = self.ui.editSRVHost.text()
         try:
-            p_i = int(prio) if prio else 0
-            w_i = int(weight) if weight else 0
-            pt_i = int(port) if port else 0
+            p_i = int(prio) if prio else None
+            w_i = int(weight) if weight else None
+            pt_i = int(port) if port else None
             validate_SRV(p_i, w_i, pt_i, host)
             self.ui.ErrorLabel.clear()
         except ValueError:

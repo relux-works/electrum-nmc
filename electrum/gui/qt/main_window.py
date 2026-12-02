@@ -308,7 +308,9 @@ class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logg
         self.contacts.fetch_openalias(self.config)
 
         # If the option hasn't been set yet
-        if not config.cv.AUTOMATIC_CENTRALIZED_UPDATE_CHECKS.is_set():
+        # --- NMC-HOOK: disable_btc_auto_update_check ---
+        if False and not config.cv.AUTOMATIC_CENTRALIZED_UPDATE_CHECKS.is_set():
+        # --- END NMC-HOOK ---
             choice = self.question(title="Electrum - " + _("Enable update check"),
                                    msg=_("For security reasons we advise that you always use the latest version of Electrum.") + " " +
                                        _("Would you like to be notified when there is a newer version of Electrum available?"))
@@ -524,9 +526,6 @@ class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logg
     def on_event_blockchain_updated(self, *args):
         # update the number of confirmations in history
         self.refresh_tabs()
-        # --- NMC-HOOK: update_queued_on_block ---
-        self.update_queued_transactions()
-        # --- END NMC-HOOK ---
 
     @qt_event_listener
     def on_event_on_quotes(self, *args):
@@ -871,7 +870,9 @@ class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logg
             self.help_menu.addAction(about_action)
         self.help_menu.addAction(_("&Changelog"), lambda: webopen(constants.RELEASE_NOTES_URL))
         self.help_menu.addAction(_("&Check for updates"), self.show_update_check)
-        self.help_menu.addAction(_("&Official website"), lambda: webopen("https://electrum.org"))
+        # --- NMC-HOOK: official_website_nmc ---
+        self.help_menu.addAction(_("&Official website"), lambda: webopen("https://www.namecoin.org/"))
+        # --- END NMC-HOOK ---
         self.help_menu.addSeparator()
         self.help_menu.addAction(_("&Documentation"), lambda: webopen("http://docs.electrum.org/")).setShortcut(QKeySequence.StandardKey.HelpContents)
         if not constants.net.TESTNET:

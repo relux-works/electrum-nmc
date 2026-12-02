@@ -128,7 +128,12 @@ class Sighash(IntEnum):
         return sighash.to_bytes(length=1, byteorder="big")
 
 
-class TxOutput:
+# --- NMC-HOOK: tx_mixins ---
+from .nmc.tx_hooks import NamecoinTxOutputMixin, NamecoinTxInputMixin, NamecoinTransactionMixin
+
+
+class TxOutput(NamecoinTxOutputMixin):
+# --- END NMC-HOOK ---
     scriptpubkey: bytes
     value: Union[int, str]
 
@@ -180,38 +185,12 @@ class TxOutput:
     def scriptpubkey(self, scriptpubkey: bytes):
         self._scriptpubkey = scriptpubkey
         self._address = _NEEDS_RECALC
-        # --- NMC-HOOK: txout_name_op_cache ---
-        self._name_op = _NEEDS_RECALC
-        # --- END NMC-HOOK ---
 
     @property
     def address(self) -> Optional[str]:
         if self._address is _NEEDS_RECALC:
             self._address = get_address_from_output_script(self._scriptpubkey)
         return self._address
-
-    # --- NMC-HOOK: txout_name_methods ---
-    @property
-    def name_op(self) -> Optional[dict]:
-        if getattr(self, '_name_op', _NEEDS_RECALC) is _NEEDS_RECALC:
-            from .nmc.names import get_name_op_from_output_script
-            self._name_op = get_name_op_from_output_script(self._scriptpubkey)
-        return self._name_op
-
-    def add_name_op(self, name_op: dict) -> None:
-        from .nmc.tx_hooks import txout_add_name_op
-        txout_add_name_op(self, name_op)
-
-    @property
-    def value_display(self) -> Union[int, str]:
-        from .nmc.tx_hooks import txout_get_value_display
-        return txout_get_value_display(self)
-
-    @value_display.setter
-    def value_display(self, value: Union[int, str]) -> None:
-        from .nmc.tx_hooks import txout_set_value_display
-        txout_set_value_display(self, value)
-    # --- END NMC-HOOK ---
 
     def get_ui_address_str(self) -> str:
         addr = self.address
@@ -348,7 +327,9 @@ class TxOutpoint(NamedTuple):
         return f"{self.txid.hex()[0:10]}:{self.out_idx}"
 
 
-class TxInput:
+# --- NMC-HOOK: txin_mixin ---
+class TxInput(NamecoinTxInputMixin):
+# --- END NMC-HOOK ---
     prevout: TxOutpoint
     script_sig: Optional[bytes]
     nsequence: int
@@ -449,17 +430,6 @@ class TxInput:
 
     def value_sats(self) -> Optional[int]:
         return self.__value_sats
-
-    # --- NMC-HOOK: txin_name_methods ---
-    @property
-    def name_op(self) -> Optional[dict]:
-        from .nmc.tx_hooks import txin_get_name_op
-        return txin_get_name_op(self)
-
-    def value_sats_display(self) -> Optional[int]:
-        from .nmc.tx_hooks import txin_value_sats_display
-        return txin_value_sats_display(self)
-    # --- END NMC-HOOK ---
 
     @property
     def address(self) -> Optional[str]:
@@ -959,7 +929,9 @@ def multisig_script(public_keys: Sequence[str], m: int) -> bytes:
     return construct_script([m, *public_keys, n, opcodes.OP_CHECKMULTISIG])
 
 
-class Transaction:
+# --- NMC-HOOK: tx_mixin ---
+class Transaction(NamecoinTransactionMixin):
+# --- END NMC-HOOK ---
     _cached_network_ser: Optional[str]
 
     def __str__(self):
@@ -1570,23 +1542,6 @@ class Transaction:
             return self.input_value() - self.output_value()
         except MissingTxInputAmount:
             return None
-
-    # --- NMC-HOOK: tx_display_totals ---
-    def input_value_display(self) -> int:
-        input_values = [txin.value_sats_display() for txin in self.inputs()]
-        if any(val is None for val in input_values):
-            raise MissingTxInputAmount()
-        return sum(input_values)
-
-    def output_value_display(self) -> int:
-        return sum(o.value_display for o in self.outputs())
-
-    def get_fee_display(self) -> Optional[int]:
-        try:
-            return self.input_value_display() - self.output_value_display()
-        except MissingTxInputAmount:
-            return None
-    # --- END NMC-HOOK ---
 
     def get_input_idx_that_spent_prevout(self, prevout: TxOutpoint) -> Optional[int]:
         # build cache if there isn't one yet

@@ -1150,7 +1150,10 @@ class QETxSweepFinalizer(QETxFinalizer):
         assert self._txins is not None
 
         coins, keypairs = copy.deepcopy(self._txins)
-        outputs = [PartialTxOutput.from_address_and_value(address, value='!')]
+        # --- NMC-HOOK: qml_sweep_preserve_names ---
+        from electrum.nmc.wallet_hooks import nmc_prepare_gui_sweep
+        coins, outputs = nmc_prepare_gui_sweep(coins, to_address=address, network=self._wallet.wallet.network)
+        # --- END NMC-HOOK ---
 
         tx = self._wallet.wallet.make_unsigned_transaction(
             coins=coins, outputs=outputs, fee_policy=self._fee_policy, rbf=self._rbf, is_sweep=True)
