@@ -3,8 +3,8 @@
 Base upstream Electrum ref: `upstream-electrum` (`spesmilo/electrum 4.8.4`).
 
 - **Isolated overlay files** (`electrum/nmc/`, `electrum/gui/qt/nmc/`, `tests/`, `infra/`, `scripts/`, `docs/`, `.github/`, `contrib/osx/`): **66**
-- **Modified upstream files:** **22** (CI budget ≤ 25)
-- **Changed upstream code lines (excluding hook markers):** **+337 / -121 (458 lines)** (CI budget ≤ 550)
+- **Modified upstream files:** **23** (CI budget ≤ 25)
+- **Changed upstream code lines (excluding hook markers):** **+340 / -123 (463 lines)** (CI budget ≤ 550)
 
 | Upstream File | Diff (+/- code lines) | Hook IDs |
 | :--- | :---: | :--- |
@@ -23,6 +23,7 @@ Base upstream Electrum ref: `upstream-electrum` (`spesmilo/electrum 4.8.4`).
 | `electrum/network.py` | `+7/-0` | `network_name_value_proof` |
 | `electrum/gui/qt/__init__.py` | `+3/-3` | `qt_app_icon`, `qt_tray_tooltip`, `qt_tray_exit` |
 | `electrum/gui/qt/utxo_list.py` | `+3/-3` | `utxo_list_display_value`, `utxo_list_coincontrol_display` |
+| `electrum/fee_policy.py` | `+3/-2` | `nmc_relay_feerates` |
 | `electrum/simple_config.py` | `+2/-2` | `auxpow_msg_size`, `default_block_explorer` |
 | `electrum/constants.py` | `+3/-0` | `constants_configure` |
 | `electrum/gui/qt/util.py` | `+3/-0` | `nmc_icon_path` |
