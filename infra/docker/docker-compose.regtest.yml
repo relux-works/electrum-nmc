@@ -1,0 +1,53 @@
+# Ephemeral Namecoin Regtest + ElectrumX stack for automated E2E tests
+services:
+  namecoind-regtest:
+    build:
+      context: .
+      dockerfile: Dockerfile.namecoind
+      args:
+        NAMECOIN_VERSION: ${NAMECOIN_VERSION:-28.0}
+    command:
+      - -regtest
+      - -datadir=/data
+      - -printtoconsole
+      - -server=1
+      - -txindex=1
+      - -fallbackfee=0.0001
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -rpcuser=regtest
+      - -rpcpassword=regtest
+    ports:
+      - "18443:18443"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - namecoin-cli -regtest -datadir=/data -rpcuser=regtest -rpcpassword=regtest getblockchaininfo > /dev/null
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 3s
+
+  electrumx-regtest:
+    build:
+      context: .
+      dockerfile: Dockerfile.electrumx
+    depends_on:
+      namecoind-regtest:
+        condition: service_healthy
+    environment:
+      COIN: Namecoin
+      NET: regtest
+      DAEMON_URL: http://regtest:regtest@namecoind-regtest:18443/
+      DB_ENGINE: leveldb
+      DB_DIRECTORY: /data/db
+      SERVICES: tcp://:51001,rpc://127.0.0.1:8000
+      SSL_CERTFILE: ""
+      SSL_KEYFILE: ""
+      MAX_SEND: "20000000"
+      COST_SOFT_LIMIT: "0"
+      COST_HARD_LIMIT: "0"
+      PEER_DISCOVERY: "off"
+      PEER_ANNOUNCE: ""
+    ports:
+      - "51001:51001"

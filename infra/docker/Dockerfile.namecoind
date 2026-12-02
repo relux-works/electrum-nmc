@@ -1,0 +1,38 @@
+# Multi-arch Namecoin Core daemon (linux/amd64 and linux/arm64)
+FROM debian:bookworm-slim
+
+ARG TARGETARCH
+ARG NAMECOIN_VERSION=28.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) ARCH_TRIPLE="x86_64-linux-gnu" ;; \
+        arm64) ARCH_TRIPLE="aarch64-linux-gnu" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    TARBALL="namecoin-${NAMECOIN_VERSION}-${ARCH_TRIPLE}.tar.gz"; \
+    URL="https://www.namecoin.org/files/namecoin-core/namecoin-core-${NAMECOIN_VERSION}/${TARBALL}"; \
+    curl -fsSL "${URL}" -o "/tmp/${TARBALL}"; \
+    tar -xzf "/tmp/${TARBALL}" -C /tmp; \
+    install -m 0755 /tmp/namecoin-*/bin/namecoind /usr/local/bin/namecoind; \
+    install -m 0755 /tmp/namecoin-*/bin/namecoin-cli /usr/local/bin/namecoin-cli; \
+    install -m 0755 /tmp/namecoin-*/bin/namecoin-tx /usr/local/bin/namecoin-tx; \
+    rm -rf /tmp/namecoin-* "/tmp/${TARBALL}"
+
+RUN useradd --create-home --uid 1000 --shell /bin/bash namecoin \
+    && mkdir -p /data \
+    && chown -R namecoin:namecoin /data
+
+USER namecoin
+VOLUME ["/data"]
+
+# Mainnet P2P (8334), RPC (8336); Regtest P2P (18444), RPC (18443)
+EXPOSE 8334 8336 18444 18443
+
+ENTRYPOINT ["namecoind"]
+CMD ["-datadir=/data", "-printtoconsole"]

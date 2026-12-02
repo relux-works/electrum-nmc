@@ -1,163 +1,52 @@
-# Electrum - Lightweight Bitcoin client
+# Electrum-NMC (Modern Core on Electrum 4.8.4)
 
-```
-Licence: MIT Licence
-Author: Thomas Voegtlin
-Language: Python (>= 3.10)
-Homepage: https://electrum.org/
-```
+Lightweight Namecoin SPV wallet and `.bit` / `id/` name management client built on modern **`spesmilo/electrum 4.8.4`** (`Python 3.11+`, `PyQt6`, `electrum_ecc`, `aiorpcx 0.25`, Electrum protocol `1.4.3` & `1.6`).
 
-[![Build Status](https://github.com/spesmilo/electrum/actions/workflows/builds.yml/badge.svg?branch=master)](https://github.com/spesmilo/electrum/actions/workflows/builds.yml)
-[![Test coverage statistics](https://coveralls.io/repos/github/spesmilo/electrum/badge.svg?branch=master)](https://coveralls.io/github/spesmilo/electrum?branch=master)
-[![Help translate Electrum online](https://d322cqt584bo4o.cloudfront.net/electrum/localized.svg)](https://crowdin.com/project/electrum)
+## Architecture: Clean Overlay + Thin Upstream Hooks
 
+Unlike legacy Electrum-NMC forks that diverged by thousands of tangled commits, this repository uses an isolated overlay architecture:
 
-## Getting started
+- **`upstream-electrum` branch:** Clean mirror of `spesmilo/electrum 4.8.4`.
+- **`nmc/auxpow` branch:** Namecoin AuxPoW consensus, timewarp retargeting, network constants, and cryptographically verified checkpoints up to height `816,479`.
+- **`electrum/nmc/` & `electrum/gui/qt/nmc/`:** 90%+ of all Namecoin logic (AuxPoW, `names.py`, `OP_NAME_NEW`/`FIRSTUPDATE`/`UPDATE`, DNS/CBOR editor, `name_*` RPCs, queued transactions, PyQt6 tabs & dialogs, icons).
+- **Thin `# --- NMC-HOOK: <id> ---` markers:** Upstream Electrum files are touched minimally and guarded by an automated CI hook-budget check (`scripts/check_upstream_diff.py`). See [docs/UPSTREAM_HOOKS.md](docs/UPSTREAM_HOOKS.md) and [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md).
 
-_(If you've come here looking to simply run Electrum,
-[you may download it here](https://electrum.org/#download).)_
+## Features
 
-Electrum itself is pure Python, and so are most of the required dependencies,
-but not everything. The following sections describe how to run from source, but here
-is a TL;DR:
+- Full **AuxPoW** merged-mining header verification (compatible with ElectrumX protocol `1.4.3` and `1.6`)
+- Updated `servers.json` with live TLS ElectrumX servers + Tor `.onion` endpoints, and **405 cryptographically AuxPoW-verified checkpoints** (`height 816,479`)
+- Complete Namecoin name operations: `name_new`, `name_firstupdate`, `name_update`, `name_autoregister`, `name_show` (protocol `1.4.3+` single-RTT `blockchain.name.get_value_proof` + fallback), `name_list`, `name_history`, `queuetransaction`, `updatequeuedtransactions`
+- **UTXO Protection:** Normal sends and spend-max (`!`) automatically exclude `0.01 NMC` name UTXOs so names can never be accidentally burned
+- Modern **PyQt6** GUI: **Buy Names**, **Manage Names**, **Configure Name** (real-time JSON/CBOR validation & 520-byte counter), and **DNS Record Editor** (IPv4/IPv6/Tor/I2P/IPFS/IPNS/CNAME/NS/DS/TLS/SSHFP/SRV/TXT/IMPORT)
+- Private **Docker Compose** stack (`infra/docker/`) running `namecoind` + `spesmilo/electrumx` (`COIN=Namecoin`)
+- Signed & Apple-notarized macOS `.dmg` releases via GitHub Actions
 
-```
-$ sudo apt-get install libsecp256k1-dev
-$ ELECTRUM_ECC_DONT_COMPILE=1 python3 -m pip install --user ".[gui,crypto]"
-```
+## Running from Source
 
-### Not pure-python dependencies
-
-#### Qt GUI
-
-If you want to use the Qt interface, install the Qt dependencies:
-```
-$ sudo apt-get install python3-pyqt6
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r contrib/requirements/requirements.txt PyQt6 cbor2
+./run_electrum
 ```
 
-#### QR code scanning
+## Running Your Own Private Namecoin ElectrumX Server
 
-QR code recognition uses QtMultimedia and [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp/):
-```
-$ sudo apt-get install python3-pyqt6.qtmultimedia libzxing3  # (or libzxing4)
-```
+See [infra/docker/README.md](infra/docker/README.md):
 
-#### libsecp256k1
-
-For elliptic curve operations,
-[libsecp256k1](https://github.com/bitcoin-core/secp256k1)
-is a required dependency.
-
-If you "pip install" Electrum, by default libsecp will get compiled locally,
-as part of the `electrum-ecc` dependency. This can be opted-out of,
-by setting the `ELECTRUM_ECC_DONT_COMPILE=1` environment variable.
-For the compilation to work, besides a C compiler, you need at least:
-```
-$ sudo apt-get install automake libtool
-```
-If you opt out of the compilation, you need to provide libsecp in another way, e.g.:
-```
-$ sudo apt-get install libsecp256k1-dev
+```bash
+cd infra/docker
+cp .env.example .env
+# Set a strong NMC_RPC_PASSWORD in .env
+docker compose up -d --build
 ```
 
-#### cryptography
+## Running Tests
 
-Due to the need for fast symmetric ciphers,
-[cryptography](https://github.com/pyca/cryptography) is required.
-Install from your package manager (or from pip):
+```bash
+# Unit, wallet safety, and PyQt6 offscreen smoke tests
+QT_QPA_PLATFORM=offscreen python -m pytest -v tests/nmc/
+
+# Upstream hook budget gate
+python scripts/check_upstream_diff.py --base upstream-electrum
 ```
-$ sudo apt-get install python3-cryptography
-```
-
-#### hardware-wallet support
-
-If you would like hardware wallet support,
-[see this](https://github.com/spesmilo/electrum-docs/blob/master/hardware-linux.rst).
-
-
-### Running from tar.gz
-
-If you downloaded the official package (tar.gz), you can run
-Electrum from its root directory without installing it on your
-system; all the pure python dependencies are included in the 'packages'
-directory. To run Electrum from its root directory, just do:
-```
-$ ./run_electrum
-```
-
-You can also install Electrum on your system, by running this command:
-```
-$ sudo apt-get install python3-setuptools python3-pip
-$ python3 -m pip install --user .
-```
-
-This will download and install the Python dependencies used by
-Electrum instead of using the 'packages' directory.
-It will also place an executable named `electrum` in `~/.local/bin`,
-so make sure that is on your `PATH` variable.
-
-
-### Development version (git clone)
-
-_(For OS-specific instructions, see [here for Windows](contrib/build-wine/README_windows.md),
-and [for macOS](contrib/osx/README_macos.md))_
-
-Check out the code from GitHub:
-```
-$ git clone https://github.com/spesmilo/electrum.git
-$ cd electrum
-$ git submodule update --init
-```
-
-Run install (this should install dependencies):
-```
-$ python3 -m pip install --user -e .
-```
-
-Create translations (optional):
-```
-$ sudo apt-get install gettext
-$ ./contrib/locale/build_locale.sh electrum/locale/locale electrum/locale/locale
-```
-
-Finally, to start Electrum:
-```
-$ ./run_electrum
-```
-
-### Run tests
-
-Run unit tests with `pytest`:
-```
-$ pytest tests -v
-```
-(can be parallelized with `-n auto` option, using [`pytest-xdist`](https://github.com/pytest-dev/pytest-xdist) plugin)
-
-To run a single file, specify it directly like this:
-```
-$ pytest tests/test_bitcoin.py -v
-```
-
-## Creating Binaries
-
-- [Linux (tarball)](contrib/build-linux/sdist/README.md)
-- [Linux (AppImage)](contrib/build-linux/appimage/README.md)
-- [macOS](contrib/osx/README.md)
-- [Windows](contrib/build-wine/README.md)
-- [Android](contrib/android/Readme.md)
-
-
-## Contributing
-
-Any help testing the software, reporting or fixing bugs, reviewing pull requests
-and recent changes, writing tests, or helping with outstanding issues is very welcome.
-Implementing new features, or improving/refactoring the codebase, is of course
-also welcome, but to avoid wasted effort, especially for larger changes,
-we encourage discussing these on the issue tracker or IRC first.
-
-Besides [GitHub](https://github.com/spesmilo/electrum),
-most communication about Electrum development happens on IRC, in the
-`#electrum` channel on Libera Chat. The easiest way to participate on IRC is
-with the web client, [web.libera.chat](https://web.libera.chat/#electrum).
-
-Please improve translations on [Crowdin](https://crowdin.com/project/electrum).

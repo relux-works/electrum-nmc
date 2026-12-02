@@ -1,0 +1,72 @@
+# Private Namecoin Core + spesmilo/electrumx (COIN=Namecoin) production stack
+services:
+  namecoind:
+    build:
+      context: .
+      dockerfile: Dockerfile.namecoind
+      args:
+        NAMECOIN_VERSION: ${NAMECOIN_VERSION:-28.0}
+    container_name: nmc-namecoind
+    restart: unless-stopped
+    command:
+      - -datadir=/data
+      - -printtoconsole
+      - -server=1
+      - -txindex=1
+      - -listen=1
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=10.0.0.0/8
+      - -rpcallowip=172.16.0.0/12
+      - -rpcallowip=192.168.0.0/16
+      - -rpcuser=${NMC_RPC_USER:-namecoin}
+      - -rpcpassword=${NMC_RPC_PASSWORD:-changeme_strong_password}
+      - -dbcache=${NMC_DBCACHE:-1024}
+    ports:
+      - "${NMC_P2P_BIND:-0.0.0.0:8334}:8334"
+    volumes:
+      - namecoind-data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - namecoin-cli -datadir=/data -rpcuser="${NMC_RPC_USER:-namecoin}" -rpcpassword="${NMC_RPC_PASSWORD:-changeme_strong_password}" getblockchaininfo > /dev/null
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+  electrumx:
+    build:
+      context: .
+      dockerfile: Dockerfile.electrumx
+      args:
+        ELECTRUMX_REF: ${ELECTRUMX_REF:-master}
+    container_name: nmc-electrumx
+    restart: unless-stopped
+    depends_on:
+      namecoind:
+        condition: service_healthy
+    environment:
+      COIN: Namecoin
+      NET: mainnet
+      DAEMON_URL: http://${NMC_RPC_USER:-namecoin}:${NMC_RPC_PASSWORD:-changeme_strong_password}@namecoind:8336/
+      DB_ENGINE: leveldb
+      DB_DIRECTORY: /data/db
+      CACHE_MB: ${ELECTRUMX_CACHE_MB:-1200}
+      SERVICES: ${ELECTRUMX_SERVICES:-ssl://:50002,tcp://:50001,rpc://127.0.0.1:8000}
+      SSL_CERTFILE: /data/ssl/server.crt
+      SSL_KEYFILE: /data/ssl/server.key
+      MAX_SEND: "20000000"
+      COST_SOFT_LIMIT: "0"
+      COST_HARD_LIMIT: "0"
+      PEER_DISCOVERY: ${ELECTRUMX_PEER_DISCOVERY:-off}
+      PEER_ANNOUNCE: ""
+      BANNER_FILE: ""
+    ports:
+      - "${ELECTRUMX_SSL_BIND:-0.0.0.0:50002}:50002"
+      - "${ELECTRUMX_TCP_BIND:-127.0.0.1:50001}:50001"
+    volumes:
+      - electrumx-data:/data
+
+volumes:
+  namecoind-data:
+  electrumx-data:
