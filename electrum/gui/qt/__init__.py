@@ -195,7 +195,9 @@ class ElectrumGui(BaseElectrumGui, Logger):
         self.app.installEventFilter(self.efilter_no_rich_text)
         # explicitly set 'AA_DontShowIconsInMenus' False so menu icons are shown on MacOS
         self.app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, on=False)
-        self.app.setWindowIcon(read_QIcon("electrum.png"))
+        # --- NMC-HOOK: qt_app_icon ---
+        self.app.setWindowIcon(read_QIcon("electrum_nmc.png"))
+        # --- END NMC-HOOK ---
         self.translator = ElectrumTranslator()
         self.app.installTranslator(self.translator)
         break_qt_network()
@@ -215,7 +217,9 @@ class ElectrumGui(BaseElectrumGui, Logger):
 
     def _init_tray(self):
         self.tray = QSystemTrayIcon(self.tray_icon(), None)
-        self.tray.setToolTip('Electrum')
+        # --- NMC-HOOK: qt_tray_tooltip ---
+        self.tray.setToolTip('Electrum-NMC')
+        # --- END NMC-HOOK ---
         self.tray.activated.connect(self.tray_activated)
         self.build_tray_menu()
         self.tray.show()
@@ -270,7 +274,9 @@ class ElectrumGui(BaseElectrumGui, Logger):
             submenu.addAction(_("Close"), window.close)
         m.addAction(_("Dark/Light"), self.toggle_tray_icon)
         m.addSeparator()
-        m.addAction(_("Exit Electrum"), self.app.quit)
+        # --- NMC-HOOK: qt_tray_exit ---
+        m.addAction(_("Exit Electrum-NMC"), self.app.quit)
+        # --- END NMC-HOOK ---
 
     def tray_icon(self):
         if self.dark_icon:

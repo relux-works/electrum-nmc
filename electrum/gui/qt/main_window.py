@@ -162,7 +162,12 @@ def protected(func):
     return request_password
 
 
-class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+# --- NMC-HOOK: main_window_mixin ---
+from .nmc.main_window_mixin import NamecoinMainWindowMixin
+
+
+class ElectrumWindow(NamecoinMainWindowMixin, QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+# --- END NMC-HOOK ---
 
     computing_privkeys_signal = pyqtSignal()
     show_privkeys_signal = pyqtSignal()
@@ -222,6 +227,9 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
         tabs.addTab(self.create_history_tab(), read_QIcon("tab_history.png"), _('History'))
         tabs.addTab(self.send_tab, read_QIcon("tab_send.png"), _('Send'))
         tabs.addTab(self.receive_tab, read_QIcon("tab_receive.png"), _('Receive'))
+        # --- NMC-HOOK: main_window_nmc_tabs ---
+        self.init_nmc_tabs(tabs, read_QIcon)
+        # --- END NMC-HOOK ---
 
         def add_optional_tab(tabs, tab, icon, description):
             tab.tab_icon = icon
@@ -252,7 +260,9 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
         if self.config.GUI_QT_WINDOW_IS_MAXIMIZED:
             self.showMaximized()
 
-        self.setWindowIcon(read_QIcon("electrum.png"))
+        # --- NMC-HOOK: main_window_icon ---
+        self.setWindowIcon(read_QIcon("electrum_nmc.png"))
+        # --- END NMC-HOOK ---
         self.init_menubar()
 
         wrtabs = weakref.proxy(tabs)
@@ -512,6 +522,9 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
     def on_event_blockchain_updated(self, *args):
         # update the number of confirmations in history
         self.refresh_tabs()
+        # --- NMC-HOOK: update_queued_on_block ---
+        self.update_queued_transactions()
+        # --- END NMC-HOOK ---
 
     @qt_event_listener
     def on_event_on_quotes(self, *args):
@@ -629,7 +642,9 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
 
     @classmethod
     def get_app_name_and_version_str(cls) -> str:
-        name = "Electrum"
+        # --- NMC-HOOK: app_name_title ---
+        name = "Electrum-NMC"
+        # --- END NMC-HOOK ---
         if constants.net.TESTNET:
             name += " " + constants.net.NET_NAME.capitalize()
         return f"{name} {ELECTRUM_VERSION}"
@@ -1086,6 +1101,9 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
                 if self.fx.is_enabled():
                     balance_text += self.fx.get_fiat_status_text(balance,
                         self.base_unit(), self.get_decimal_point()) or ''
+                # --- NMC-HOOK: status_bar_name_count ---
+                balance_text += self.get_nmc_status_suffix()
+                # --- END NMC-HOOK ---
                 if not self.network.proxy or not self.network.proxy.enabled:
                     icon = read_QIcon("status_connected%s.png"%fork_str)
                 else:
@@ -1138,6 +1156,9 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
         self.send_tab.invoice_list.update()
         self.address_list.update()
         self.utxo_list.update()
+        # --- NMC-HOOK: update_tabs_uno_list ---
+        self.names_uno_list.update()
+        # --- END NMC-HOOK ---
         self.contact_list.update()
         self.channels_list.update_rows.emit(wallet)
         self.update_completions()
@@ -1578,6 +1599,9 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
         self.wallet.set_frozen_state_of_addresses(addrs, freeze)
         self.address_list.refresh_all()
         self.utxo_list.refresh_all()
+        # --- NMC-HOOK: freeze_update_uno_list ---
+        self.names_uno_list.update()
+        # --- END NMC-HOOK ---
         self.address_list.selectionModel().clearSelection()
 
     def set_frozen_state_of_coins(self, utxos: Sequence[PartialTxInput], freeze: bool):

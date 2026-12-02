@@ -110,10 +110,12 @@ class UTXOList(MyTreeView):
         for idx, utxo in enumerate(utxos):
             name = utxo.prevout.to_str()
             labels = [""] * len(self.Columns)
+            # --- NMC-HOOK: utxo_list_display_value ---
             amount_str = self.main_window.format_amount(
-                utxo.value_sats(), whitespaces=True)
+                utxo.value_sats_display(), whitespaces=True)
             amount_str_nots = self.main_window.format_amount(
-                utxo.value_sats(), whitespaces=False, add_thousands_sep=False)
+                utxo.value_sats_display(), whitespaces=False, add_thousands_sep=False)
+            # --- END NMC-HOOK ---
             labels[self.Columns.OUTPOINT] = str(utxo.short_id)
             labels[self.Columns.ADDRESS] = utxo.address
             labels[self.Columns.AMOUNT] = amount_str
@@ -138,7 +140,9 @@ class UTXOList(MyTreeView):
         if bool(self._spend_set):
             coins = [self._utxo_dict[x] for x in self._spend_set]
             coins = self._filter_frozen_coins(coins)
-            amount = sum(x.value_sats() for x in coins)
+            # --- NMC-HOOK: utxo_list_coincontrol_display ---
+            amount = sum(x.value_sats_display() for x in coins)
+            # --- END NMC-HOOK ---
             amount_str = self.main_window.format_amount_and_units(amount)
             num_outputs_str = _("{} outputs available ({} total)").format(len(coins), len(self._utxo_dict))
             self.main_window.set_coincontrol_msg(_("Coin control active") + f': {num_outputs_str}, {amount_str}')

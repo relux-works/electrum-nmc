@@ -670,7 +670,9 @@ class TxEditor(WindowModalDialog, SubmarineSwapMixin, Logger):
         messages = []
         fee = self.tx.get_fee()
         assert fee is not None
-        amount = self.tx.output_value() if self.output_value == '!' else self.output_value
+        # --- NMC-HOOK: confirm_tx_output_value_display ---
+        amount = self.tx.output_value_display() if self.output_value == '!' else self.output_value
+        # --- END NMC-HOOK ---
         tx_size = self.tx.estimated_size()
         fee_warning_tuple = self.wallet.get_tx_fee_warning(
             invoice_amt=amount, tx_size=tx_size, fee=fee, txid=self.tx.txid())

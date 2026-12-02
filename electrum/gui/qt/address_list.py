@@ -192,7 +192,9 @@ class AddressList(MyTreeView):
         new_address_list_status = 0
         self.addresses_beyond_gap_limit = self.wallet.get_all_known_addresses_beyond_gap_limit()
         for address in addr_list:
-            c, u, x = self.wallet.get_addr_balance(address)
+            # --- NMC-HOOK: address_list_hide_expired ---
+            c, u, x = self.wallet.get_addr_balance(address, hide_expired=True)
+            # --- END NMC-HOOK ---
             balance = c + u + x
             is_used_and_empty = self.wallet.adb.is_used(address) and balance == 0
             if self.show_used == AddressUsageStateFilter.UNUSED and (balance or is_used_and_empty):

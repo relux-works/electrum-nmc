@@ -1291,6 +1291,11 @@ def getSaveFileName(
 
 
 def icon_path(icon_basename: str):
+    # --- NMC-HOOK: nmc_icon_path ---
+    nmc_path = resource_path('nmc', 'icons', icon_basename)
+    if os.path.exists(nmc_path):
+        return nmc_path
+    # --- END NMC-HOOK ---
     return resource_path('gui', 'icons', icon_basename)
 
 

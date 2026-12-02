@@ -257,7 +257,9 @@ class TxInOutWidget(QWidget):
         cursor = i_text.textCursor()
         for txin_idx, txin in enumerate(self.tx.inputs()):
             addr = self.wallet.adb.get_txin_address(txin)
-            txin_value = self.wallet.adb.get_txin_value(txin)
+            # --- NMC-HOOK: tx_dialog_input_display_val ---
+            txin_value = self.wallet.adb.get_txin_value(txin, display=True)
+            # --- END NMC-HOOK ---
             tcf_shortid = QTextCharFormat(lnk)
             tcf_shortid.setAnchorHref(txin.prevout.txid.hex())
             insert_tx_io(
@@ -296,11 +298,15 @@ class TxInOutWidget(QWidget):
             if spender_txid:
                 tcf_shortid = QTextCharFormat(lnk)
                 tcf_shortid.setAnchorHref(spender_txid)
+            # --- NMC-HOOK: tx_dialog_output_name_op ---
             insert_tx_io(
                 cursor=cursor, is_coinbase=False, txio_idx=txout_idx,
                 tcf_shortid=tcf_shortid,
-                short_id=str(short_id), addr=addr, value=o.value,
+                short_id=str(short_id), addr=addr, value=o.value_display,
             )
+            from .nmc.tx_views import append_name_op_to_cursor
+            append_name_op_to_cursor(cursor, o, ext)
+            # --- END NMC-HOOK ---
 
         self.txo_color_recv.legend_label.setVisible(tf_used_recv)
         self.txo_color_change.legend_label.setVisible(tf_used_change)
@@ -971,6 +977,12 @@ class TxDialog(QDialog, MessageBoxMixin):
             self.fee_warning_icon.setVisible(can_sign and bool(sh_warning))
         self.fee_label.setText(fee_str)
         self.size_label.setText(size_str)
+        # --- NMC-HOOK: tx_dialog_name_fee ---
+        from .nmc.tx_views import format_tx_name_fee_str
+        name_fee_str = format_tx_name_fee_str(self.tx, format_amount, base_unit)
+        self.name_fee_label.setText(name_fee_str)
+        self.name_fee_label.setVisible(bool(name_fee_str))
+        # --- END NMC-HOOK ---
         if ln_amount is None or ln_amount == 0:
             ln_amount_str = ''
         elif ln_amount > 0:
@@ -1030,6 +1042,12 @@ class TxDialog(QDialog, MessageBoxMixin):
         fee_hbox.addWidget(self.fee_warning_icon)
         fee_hbox.addStretch(1)
         vbox_left.addLayout(fee_hbox)
+
+        # --- NMC-HOOK: tx_dialog_name_fee_widget ---
+        self.name_fee_label = TxDetailLabel()
+        self.name_fee_label.setVisible(False)
+        vbox_left.addWidget(self.name_fee_label)
+        # --- END NMC-HOOK ---
 
         vbox_left.addStretch(1)
         hbox_stats.addLayout(vbox_left, 50)
