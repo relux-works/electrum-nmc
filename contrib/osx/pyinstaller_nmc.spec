@@ -2,6 +2,7 @@
 """PyInstaller spec for Electrum-NMC (macOS arm64 / x86_64, PyQt6, Electrum 4.8.4)."""
 
 import os
+import sys
 from PyInstaller.utils.hooks import (
     collect_data_files,
     collect_dynamic_libs,
@@ -13,6 +14,11 @@ PACKAGE_NAME = 'Electrum-NMC.app'
 PYPKG = 'electrum'
 MAIN_SCRIPT = 'run_electrum'
 PROJECT_ROOT = os.path.abspath(".")
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+os.environ["PYTHONPATH"] = (
+    PROJECT_ROOT + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else "")
+)
 ICONS_FILE = f"{PROJECT_ROOT}/{PYPKG}/nmc/icons/electrum_nmc.icns"
 
 VERSION = os.environ.get("ELECTRUM_VERSION", "4.8.4")
@@ -42,15 +48,61 @@ def _optional_submodules(pkg: str):
         return []
 
 
+def _walk_electrum_submodules(rel_dir: str, *, exclude_basenames=()) -> list:
+    """Deterministically collect all Python modules under a repo-relative package directory.
+
+    Unlike PyInstaller's `collect_submodules()`, this does not silently return [] if an
+    isolated subprocess cannot import `electrum` or if an optional dependency is absent.
+    """
+    base_dir = os.path.join(PROJECT_ROOT, rel_dir)
+    if not os.path.isdir(base_dir):
+        return []
+    found = []
+    for dirpath, dirnames, filenames in os.walk(base_dir):
+        dirnames[:] = [d for d in sorted(dirnames) if d != '__pycache__']
+        for fn in sorted(filenames):
+            if not fn.endswith('.py'):
+                continue
+            if fn in exclude_basenames:
+                continue
+            rel_file = os.path.relpath(os.path.join(dirpath, fn), PROJECT_ROOT)
+            mod = rel_file[:-3].replace(os.sep, '.')
+            if mod.endswith('.__init__'):
+                mod = mod[:-9]
+            found.append(mod)
+    return found
+
+
 hiddenimports = [
     'cbor2',
     'electrum_ecc',
     'certifi',
+    'electrum.gui',
+    'electrum.gui.default_lang',
+    'electrum.gui.messages',
+    'electrum.gui.stdio',
+    'electrum.gui.text',
 ]
 hiddenimports += _optional_submodules('pkg_resources')
-hiddenimports += collect_submodules(f"{PYPKG}.nmc")
-hiddenimports += collect_submodules(f"{PYPKG}.gui.qt.nmc")
-hiddenimports += collect_submodules(f"{PYPKG}.plugins")
+hiddenimports += _walk_electrum_submodules('electrum/nmc')
+hiddenimports += _walk_electrum_submodules('electrum/gui/common_qt')
+hiddenimports += _walk_electrum_submodules('electrum/gui/qt')
+hiddenimports += _walk_electrum_submodules('electrum/hw_wallet')
+hiddenimports += _walk_electrum_submodules('electrum/plugins', exclude_basenames=('qml.py',))
+hiddenimports += _walk_electrum_submodules('electrum/qrreader')
+hiddenimports += _walk_electrum_submodules('electrum/utils')
+hiddenimports += _walk_electrum_submodules('electrum/_vendor')
+hiddenimports = sorted(set(hiddenimports))
+
+for _req_mod in (
+    'electrum.gui.common_qt.plugins',
+    'electrum.gui.qt.wizard.wallet',
+    'electrum.gui.qt.nmc.main_window_mixin',
+    'electrum.hw_wallet.qt',
+    'electrum.plugins.trustedcoin.qt',
+    'electrum.nmc.commands_mixin',
+):
+    assert _req_mod in hiddenimports, f"Missing required hiddenimport: {_req_mod}"
 
 binaries = []
 binaries += [b for b in collect_dynamic_libs('PyQt6') if 'macstyle' in b[0]]
@@ -106,6 +158,7 @@ a = Analysis(
     [
         f"{PROJECT_ROOT}/{MAIN_SCRIPT}",
         f"{PROJECT_ROOT}/{PYPKG}/gui/qt/main_window.py",
+        f"{PROJECT_ROOT}/{PYPKG}/gui/qt/qrreader/qtmultimedia/camera_dialog.py",
         f"{PROJECT_ROOT}/{PYPKG}/gui/qt/nmc/main_window_mixin.py",
         f"{PROJECT_ROOT}/{PYPKG}/gui/qt/nmc/configure_name_dialog.py",
         f"{PROJECT_ROOT}/{PYPKG}/gui/qt/nmc/configure_dns_dialog.py",

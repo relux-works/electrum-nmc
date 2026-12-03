@@ -64,15 +64,15 @@ jobs:
       - name: Build Electrum-NMC.app with PyInstaller
         env:
           ELECTRUM_VERSION: ${{ steps.version.outputs.short_version }}
+          PYTHONPATH: .
         run: |
           pyinstaller --noconfirm --clean contrib/osx/pyinstaller_nmc.spec
           test -d dist/Electrum-NMC.app
 
-      - name: Smoke-test bundled Electrum-NMC.app binary & audit dylibs
+      - name: Smoke-test bundled Electrum-NMC.app binary (CLI + GUI Wizard + Main Window + PYZ + dylibs)
         run: |
-          TMPDIR_SMOKE="$(mktemp -d)"
-          dist/Electrum-NMC.app/Contents/MacOS/Electrum-NMC --offline -D "${TMPDIR_SMOKE}" version
-          rm -rf "${TMPDIR_SMOKE}"
+          chmod +x contrib/osx/smoke_test_bundle.sh
+          PYTHON_BIN="$(which python)" ./contrib/osx/smoke_test_bundle.sh dist/Electrum-NMC.app
           # Verify zero external Homebrew / usr/local dylib links
           while IFS= read -r -d '' f; do
             if file -b "$f" | grep -q "Mach-O"; then
@@ -135,10 +135,8 @@ jobs:
           ZIP="release-assets/Electrum-NMC-${TAG}-macos-${ARCH}.app.zip"
           ./contrib/osx/sign_and_package.sh dist/Electrum-NMC.app "${DMG}" "${ZIP}"
 
-          # Post-sign Hardened Runtime execution smoke test (verifies Library Validation & no allow-jit!)
-          TMPDIR_POST="$(mktemp -d)"
-          dist/Electrum-NMC.app/Contents/MacOS/Electrum-NMC --offline -D "${TMPDIR_POST}" version
-          rm -rf "${TMPDIR_POST}"
+          # Post-sign Hardened Runtime execution smoke test (CLI + GUI Wizard + Main Window under Library Validation!)
+          ./contrib/osx/smoke_test_bundle.sh dist/Electrum-NMC.app
           ENTS="$(codesign --display --entitlements - dist/Electrum-NMC.app 2>&1)"
           echo "${ENTS}"
           for forbidden in allow-dyld-environment-variables disable-library-validation allow-jit; do
